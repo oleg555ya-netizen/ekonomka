@@ -1,0 +1,28 @@
+Task: Full Repository Audit, Startup/Preview Fix & Verification of All "Ekonomka" Specifications
+
+Objective:
+Diagnose why the "Ekonomka" application fails to open or launch cleanly in preview, audit all code, data, asset, and localization files, fix all startup/runtime/build/localization/regional/radar/budget/household issues, and ensure the app opens and runs reliably with every requested feature intact.
+
+1. Full App Startup & Codebase Audit:
+- Inspect all files, routes, components, stores/state hooks, styles, configs, and assets across the repository for syntax errors, broken/circular imports, missing exports, invalid JSON/data structures, or runtime crashes during initial mount/render.
+- Add or verify top-level and section-level Error Boundaries + safe fallbacks so a single module or missing field never prevents the app or preview from opening.
+- Run build, typecheck, lint, and file-integrity checks and fix any errors blocking startup or preview rendering.
+
+2. All Required "Ekonomka" Business & Privacy Rules:
+- Optional Incomes & Refunds: Keep "Incomes" optional and user-driven (app works seamlessly when no income is entered); calculate from net amounts (`net_amount`) with an optional tax reserve field (`tax_reserved_amount`, hidden by default) and user allocation targets; link "Refunds / Offsets" (`entry_type: 'REFUND'`) to an expense category to reduce net spend (`Purchases - Refunds`).
+- Period Closing: When a budget period ends, reset the unspent period budget balance to `0` and roll positive unspent balances into cumulative savings/profit statistics (`closed_net_savings_amount`) alongside discount savings.
+- Categories & Household "Hide" Button: Support categories and subcategories (Groceries, Utilities, Auto & Transport, Subscriptions, Beauty & Personal Care, Pets, Health & Pharmacy, Personal Spending, Gifts & Events) with visibility toggles. In Household mode, render the "Hide" button ONLY inside "Personal Spending" and "Gifts & Events" (never in other categories), hiding the row from other household members while keeping it visible with a hidden indicator and unhide option for the author.
+
+3. FREE "Discount Radar", 10 km Default Equivalent & Strict Regional Store Filtering:
+- Keep all "Discount Radar" features unlocked in the FREE tier.
+- Name the trigger button "Discount Radar" ("Радар скидок" in Russian, localized across all supported languages).
+- On tap, check location permission; if not granted, request permission with a clear prompt and automatically enable geolocation once granted.
+- Default the radar radius to the equivalent of 10 km (`10,000 m`), automatically selecting and converting into the user's regional distance unit (`km`, `mi`, `yd`, or configured regional metric), allowing manual radius changes, and persisting both radius and unit.
+- Synchronize the radar area with the "Locations" store list, analyze store websites/catalogs for stores in the active radius/list, and match deals/prices against items in the user's shopping list in FREE.
+- Filter stores strictly by the user's detected/selected region/country (no cross-country store clutter), while decoupling UI/product language from store region.
+
+4. Full Language System Audit, Product Translation & Engine Performance:
+- Audit all language files and verify that switching to any supported language translates UI labels, categories, unit labels, deal titles, AND all built-in products, preset shopping-list items, and catalog items with zero untranslated strings or broken files.
+- Optimize app engine speed (memoization/selectors, caching, avoiding heavy work on render, safe browser API guards) for fast startup and smooth UI responsiveness.
+
+Deliverable: Fix all issues preventing the app from opening cleanly, verify build/preview readiness and file/language integrity, and provide a clear summary of what was audited, fixed, and verified.

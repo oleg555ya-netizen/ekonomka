@@ -1,0 +1,40 @@
+{
+  "url": "http://127.0.0.1:8081/",
+  "viewports": {
+    "desktop": {
+      "width": 1280,
+      "height": 800,
+      "status": 200,
+      "title": "Ekonomka",
+      "hasCanvas": false,
+      "bodyTextLen": 31,
+      "bodyTextHash": "ef9efde375f2d353f495a825163e0e321f05fa8e1eff51b3e56d96ffd7c77f50",
+      "bodyTextPrefix": "EKONOMKA Smart grocery & budget",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/audit-built.png"
+    },
+    "mobile": {
+      "width": 390,
+      "height": 844,
+      "status": 200,
+      "title": "Ekonomka",
+      "hasCanvas": false,
+      "bodyTextLen": 31,
+      "bodyTextHash": "ef9efde375f2d353f495a825163e0e321f05fa8e1eff51b3e56d96ffd7c77f50",
+      "bodyTextPrefix": "EKONOMKA Smart grocery & budget",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/audit-built-mobile.png"
+    }
+  },
+  "brandWarnings": [],
+  "authWarnings": [],
+  "verdictFile": "/workspace/screenshots/audit-built.json",
+  "divergesFromBaseline": true,
+  "baselineReasons": [
+    "mobile: body text collapsed (380 -> 31 chars)"
+  ]
+}

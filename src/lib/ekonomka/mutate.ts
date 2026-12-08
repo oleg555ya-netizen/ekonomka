@@ -1,0 +1,792 @@
+import { CATEGORY_SEEDS, FREE_BANK_LIMIT, FREE_LOYALTY_LIMIT, locateStores, placeFor, regionById, storesFor } from "./catalog";
+import { clamp, fromCents, lineCents, normalizeName, round2, uid } from "./ids";
+import { getLanguage, translate } from "./i18n";
+import { dayKey, periodContaining, rateBetween, type BudgetSpan } from "./money";
+import type {
+  AppState,
+  BankCard,
+  BarcodeFormat,
+  Coupon,
+  CurrencyCode,
+  LedgerEntry,
+  ListItem,
+  LoyaltyCard,
+  PayNetwork,
+  Product,
+  ReceiptItem,
+  SetupDraft,
+  SpendId,
+  Store,
+  StoreCategory,
+  Tone,
+  Unit,
+  Measure,
+  DistanceUnit,
+} from "./types";
+import { HIDEABLE_SPEND } from "./types";
+import { isPro, PRIVACY_VERSION } from "./upgrade";
+import { lineSaved } from "./analytics";
+import { catalogCanonicalName, categoryForLine, matchQuickName, quickItem } from "./quick-catalog";
+
+export function convertCurrency(state: AppState, next: CurrencyCode): AppState {
+  const from = state.settings.currency;
+  if (from === next) return state;
+  const factor = rateBetween(from, next);
+  const scale = (value: number) => round2(value * factor);
+  return {
+    ...state,
+    settings: {
+      ...state.settings,
+      currency: next,
+      monthlyBudget: scale(state.settings.monthlyBudget),
+      rolloverIn: scale(state.settings.rolloverIn),
+      rolloverOffer: scale(state.settings.rolloverOffer),
+      closedNetSavingsAmount: scale(state.settings.closedNetSavingsAmount || 0),
+    },
+    ledger: (state.ledger ?? []).map((entry) => ({
+      ...entry,
+      netAmount: scale(entry.netAmount),
+      taxReservedAmount: scale(entry.taxReservedAmount || 0),
+      allocations: entry.allocations.map((row) => ({ ...row, amount: scale(row.amount) })),
+    })),
+    list: state.list.map((item) => ({
+      ...item,
+      paidUnit: scale(item.paidUnit),
+      regularUnit: item.regularUnit == null ? null : scale(item.regularUnit),
+    })),
+  };
+}
+
+export function applySetup(state: AppState, draft: SetupDraft): AppState {
+  const next = convertCurrency(state, draft.currency);
+  const catalog = storesFor(draft.region, draft.country);
+  const byId = new Map(next.stores.map((store) => [store.id, store]));
+  for (const store of catalog) {
+    const prev = byId.get(store.id);
+    byId.set(store.id, {
+      ...(prev ?? store),
+      ...store,
+      preferred: draft.preferredIds.includes(store.id),
+      lat: prev?.lat,
+      lng: prev?.lng,
+      address: prev?.address,
+    });
+  }
+  for (const [id, store] of byId) {
+    if (store.system && store.region === draft.region && store.country === draft.country) {
+      byId.set(id, { ...store, preferred: draft.preferredIds.includes(id) });
+    }
+  }
+  const place = draft.anchor ? { ...draft.anchor, city: draft.placeName } : placeFor(draft.country);
+  const stores = locateStores([...byId.values()], place);
+  return {
+    ...next,
+    stores,
+    settings: {
+      ...next.settings,
+      language: draft.language,
+      region: draft.region,
+      country: draft.country,
+      unitSystem: draft.unitSystem,
+      budgetStartDay: clamp(Math.round(draft.startDay) || 1, 1, 31),
+      monthlyBudget: round2(Math.max(0, draft.budget)),
+      searchRadiusKm: draft.radiusKm,
+      radiusMeters: Math.round(draft.radiusKm * 1000),
+      anchor: draft.anchor,
+      placeName: draft.placeName || place.city,
+      onboarded: true,
+      fresh: false,
+    },
+  };
+}
+
+export function setBudget(state: AppState, amount: number): AppState {
+  return { ...state, settings: { ...state.settings, monthlyBudget: round2(Math.max(0, amount)), fresh: false } };
+}
+
+export function setStartDay(state: AppState, day: number): AppState {
+  const next = { ...state, settings: { ...state.settings, budgetStartDay: clamp(Math.round(day) || 1, 1, 31) } };
+  if (next.settings.budgetSpan === "custom") return next;
+  return setBudgetSpan(next, next.settings.budgetSpan);
+}
+
+export function setBudgetSpan(state: AppState, span: BudgetSpan): AppState {
+  const start = periodContaining(new Date(), state.settings.budgetStartDay || 1).start;
+  return {
+    ...state,
+    settings: {
+      ...state.settings,
+      budgetSpan: span,
+      budgetAnchor: dayKey(start),
+      budgetRangeEnd: span === "custom" ? state.settings.budgetRangeEnd : null,
+    },
+  };
+}
+
+export function setBudgetRange(state: AppState, startKey: string, endKey: string): AppState {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startKey) || !/^\d{4}-\d{2}-\d{2}$/.test(endKey)) return state;
+  const start = startKey <= endKey ? startKey : endKey;
+  const end = startKey <= endKey ? endKey : startKey;
+  return { ...state, settings: { ...state.settings, budgetSpan: "custom", budgetAnchor: start, budgetRangeEnd: end } };
+}
+
+export function setRolloverEnabled(state: AppState, enabled: boolean): AppState {
+  return { ...state, settings: { ...state.settings, rolloverEnabled: enabled } };
+}
+
+export function acceptRollover(state: AppState): AppState {
+  return {
+    ...state,
+    settings: {
+      ...state.settings,
+      rolloverEnabled: true,
+      rolloverIn: round2(state.settings.rolloverOffer),
+      rolloverPending: false,
+    },
+  };
+}
+
+export function declineRollover(state: AppState): AppState {
+  return {
+    ...state,
+    settings: { ...state.settings, rolloverIn: 0, rolloverPending: false },
+  };
+}
+
+export function setRadius(state: AppState, km: number): AppState {
+  const radiusMeters = Math.round(clamp(km, 0.5, 50) * 1000);
+  return { ...state, settings: { ...state.settings, radiusMeters, searchRadiusKm: radiusMeters / 1000 } };
+}
+
+export function setDistanceUnit(state: AppState, distanceUnit: DistanceUnit): AppState {
+  return { ...state, settings: { ...state.settings, distanceUnit } };
+}
+
+export function addLedgerEntry(
+  state: AppState,
+  input: {
+    entryType: LedgerEntry["entryType"];
+    netAmount: number;
+    taxReservedAmount?: number;
+    categoryId?: SpendId | null;
+    subcategoryId?: string | null;
+    note?: string;
+    allocations?: LedgerEntry["allocations"];
+  },
+): AppState {
+  const netAmount = round2(Math.max(0, input.netAmount));
+  if (!netAmount) return state;
+  const entry: LedgerEntry = {
+    id: uid("ledger"),
+    entryType: input.entryType,
+    netAmount,
+    taxReservedAmount: input.entryType === "INCOME" ? round2(Math.max(0, input.taxReservedAmount ?? 0)) : 0,
+    categoryId: input.entryType === "INCOME" ? null : input.categoryId ?? "groceries",
+    subcategoryId: input.subcategoryId ?? null,
+    note: input.note?.trim() ?? "",
+    createdAt: new Date().toISOString(),
+    allocations: input.entryType === "INCOME" ? input.allocations ?? [] : [],
+    hiddenFromHousehold: false,
+  };
+  return { ...state, ledger: [...(state.ledger ?? []), entry] };
+}
+
+export function toggleLedgerHidden(state: AppState, id: string): AppState {
+  return {
+    ...state,
+    ledger: (state.ledger ?? []).map((entry) => {
+      if (entry.id !== id || !entry.categoryId || !HIDEABLE_SPEND.includes(entry.categoryId)) return entry;
+      return { ...entry, hiddenFromHousehold: !entry.hiddenFromHousehold };
+    }),
+  };
+}
+
+export function removeLedgerEntry(state: AppState, id: string): AppState {
+  return { ...state, ledger: (state.ledger ?? []).filter((entry) => entry.id !== id) };
+}
+
+export function toggleSpendVisible(state: AppState, id: SpendId): AppState {
+  return {
+    ...state,
+    settings: {
+      ...state.settings,
+      spendVisible: { ...state.settings.spendVisible, [id]: !state.settings.spendVisible[id] },
+    },
+  };
+}
+
+export function setHouseholdView(state: AppState, householdView: boolean): AppState {
+  return { ...state, settings: { ...state.settings, householdView } };
+}
+
+export function setAnchor(state: AppState, anchor: { lat: number; lng: number } | null, placeName?: string): AppState {
+  return {
+    ...state,
+    settings: {
+      ...state.settings,
+      anchor,
+      placeName: placeName ?? state.settings.placeName,
+    },
+  };
+}
+
+export function setUnitSystem(state: AppState, unitSystem: AppState["settings"]["unitSystem"]): AppState {
+  return { ...state, settings: { ...state.settings, unitSystem } };
+}
+
+export function setLanguage(state: AppState, language: string): AppState {
+  return { ...state, settings: { ...state.settings, language } };
+}
+
+export function setNotify(state: AppState, notify: boolean): AppState {
+  return { ...state, settings: { ...state.settings, notify } };
+}
+
+export function setTier(state: AppState, subscriptionTier: AppState["settings"]["subscriptionTier"]): AppState {
+  return { ...state, settings: { ...state.settings, subscriptionTier } };
+}
+
+export function setHouseholdName(state: AppState, householdName: string): AppState {
+  return { ...state, settings: { ...state.settings, householdName: householdName.trim() || "My household" } };
+}
+
+export function acceptPrivacy(state: AppState, at = new Date().toISOString()): AppState {
+  return {
+    ...state,
+    settings: {
+      ...state.settings,
+      privacyConsentAccepted: true,
+      privacyConsentVersion: PRIVACY_VERSION,
+      privacyConsentTimestamp: at,
+    },
+  };
+}
+
+export type ConsentChoice = { geo: boolean; cookies: boolean; data: boolean };
+
+export function setConsents(state: AppState, choice: ConsentChoice, at = new Date().toISOString()): AppState {
+  return {
+    ...state,
+    settings: {
+      ...state.settings,
+      privacyConsentAccepted: true,
+      privacyConsentVersion: PRIVACY_VERSION,
+      privacyConsentTimestamp: state.settings.privacyConsentTimestamp || at,
+      consentGeo: choice.geo,
+      consentGeoAt: choice.geo ? state.settings.consentGeoAt || at : null,
+      consentCookies: choice.cookies,
+      consentCookiesAt: choice.cookies ? state.settings.consentCookiesAt || at : null,
+      consentData: choice.data,
+      consentDataAt: choice.data ? state.settings.consentDataAt || at : null,
+    },
+  };
+}
+
+export function applyBilling(
+  state: AppState,
+  patch: {
+    tier: AppState["settings"]["subscriptionTier"];
+    interval: AppState["settings"]["subscriptionInterval"];
+    periodEnd: string | null;
+    status: AppState["settings"]["subscriptionStatus"];
+  },
+): AppState {
+  return {
+    ...state,
+    settings: {
+      ...state.settings,
+      subscriptionTier: patch.tier,
+      subscriptionInterval: patch.interval,
+      subscriptionPeriodEnd: patch.periodEnd,
+      subscriptionStatus: patch.status,
+      householdView: isPro({ ...state.settings, subscriptionTier: patch.tier, subscriptionPeriodEnd: patch.periodEnd, subscriptionInterval: patch.interval })
+        ? state.settings.householdView
+        : false,
+    },
+  };
+}
+
+export function atCardLimit(state: AppState, kind: "loyalty" | "bank") {
+  if (isPro(state.settings)) return false;
+  if (kind === "loyalty") return state.loyaltyCards.length >= FREE_LOYALTY_LIMIT;
+  return state.bankCards.length >= FREE_BANK_LIMIT;
+}
+
+function touch(state: AppState): AppState {
+  return { ...state, settings: { ...state.settings, fresh: false } };
+}
+
+function measureOf(unit: Unit): Measure {
+  if (unit === "kg" || unit === "g" || unit === "lb" || unit === "oz") return "mass";
+  if (unit === "l" || unit === "ml") return "volume";
+  return "count";
+}
+
+export function addToList(
+  state: AppState,
+  input: {
+    productId?: string;
+    customName?: string;
+    quantity: number;
+    paidUnit: number;
+    regularUnit?: number | null;
+    storeId?: string;
+    reason: ListItem["reason"];
+    priceUnset?: boolean;
+    unit?: Unit;
+    categoryId?: string;
+    catalogId?: string;
+  },
+): AppState {
+  const quantity = Math.max(0.01, input.quantity);
+  const customKey = input.customName?.trim().toLowerCase();
+  const byCatalog = input.catalogId ? state.list.find((item) => item.catalogId === input.catalogId) : undefined;
+  const byProduct = !byCatalog && input.productId ? state.list.find((item) => item.productId === input.productId) : undefined;
+  const byName = !byCatalog && !byProduct && customKey ? state.list.find((item) => !item.productId && item.customName?.trim().toLowerCase() === customKey) : undefined;
+  const existing = byCatalog ?? byProduct ?? byName;
+  if (existing) {
+    return touch({
+      ...state,
+      list: state.list.map((item) =>
+        item.id === existing.id
+          ? {
+              ...item,
+              quantity: round2(item.quantity + quantity),
+              paidUnit: input.priceUnset ? item.paidUnit : round2(input.paidUnit),
+              priceUnset: input.priceUnset ? item.priceUnset : false,
+              regularUnit: input.regularUnit === undefined ? item.regularUnit : input.regularUnit,
+              targetStoreId: input.storeId ?? item.targetStoreId,
+              unit: input.unit ?? item.unit,
+              categoryId: input.categoryId ?? item.categoryId,
+              catalogId: input.catalogId ?? item.catalogId,
+              inCart: true,
+            }
+          : item,
+      ),
+    });
+  }
+  const item: ListItem = {
+    id: uid("li"),
+    productId: input.productId,
+    customName: input.customName?.trim(),
+    quantity: round2(quantity),
+    paidUnit: input.priceUnset ? 0 : round2(Math.max(0, input.paidUnit)),
+    priceUnset: input.priceUnset || undefined,
+    regularUnit: input.regularUnit == null ? null : round2(input.regularUnit),
+    targetStoreId: input.storeId,
+    unit: input.unit,
+    categoryId: input.categoryId,
+    catalogId: input.catalogId,
+    inCart: true,
+    checked: false,
+    reason: input.reason,
+  };
+  return touch({ ...state, list: [...state.list, item] });
+}
+
+export function updateListItem(state: AppState, id: string, patch: Partial<ListItem>): AppState {
+  return touch({
+    ...state,
+    list: state.list.map((item) => (item.id === id ? { ...item, ...patch, id: item.id } : item)),
+  });
+}
+
+export function removeListItem(state: AppState, id: string): AppState {
+  return touch({ ...state, list: state.list.filter((item) => item.id !== id) });
+}
+
+export function toggleChecked(state: AppState, id: string): AppState {
+  return {
+    ...state,
+    list: state.list.map((item) => (item.id === id ? { ...item, checked: !item.checked } : item)),
+  };
+}
+
+export function checkAll(state: AppState, checked: boolean): AppState {
+  return { ...state, list: state.list.map((item) => ({ ...item, checked })) };
+}
+
+function ensureProduct(
+  state: AppState,
+  input: {
+    name: string;
+    categoryId: string;
+    unit: Unit;
+    measure: Measure;
+    unitVolume: number;
+    barcode?: string;
+    productId?: string;
+    catalogId?: string;
+  },
+): { state: AppState; product: Product } {
+  if (input.productId) {
+    const found = state.products.find((product) => product.id === input.productId);
+    if (found) return { state, product: found };
+  }
+  if (input.catalogId) {
+    const byCatalog = state.products.find((product) => product.catalogId === input.catalogId);
+    if (byCatalog) return { state, product: byCatalog };
+  }
+  const normalized = normalizeName(input.name);
+  const byName = state.products.find((product) => product.normalizedName === normalized || normalizeName(localizedProductName(product)) === normalized);
+  if (byName) return { state, product: byName };
+  const byBarcode = input.barcode ? state.products.find((product) => product.barcode === input.barcode) : undefined;
+  if (byBarcode) return { state, product: byBarcode };
+  const product: Product = {
+    id: uid("prd"),
+    name: input.name.trim(),
+    normalizedName: normalized,
+    barcode: input.barcode,
+    categoryId: input.categoryId,
+    unit: input.unit,
+    measure: input.measure,
+    unitVolume: input.unitVolume > 0 ? input.unitVolume : 1,
+    tracked: true,
+    cycleBias: 1,
+    depletedAt: null,
+    catalogId: input.catalogId,
+  };
+  return { state: { ...state, products: [...state.products, product] }, product };
+}
+
+function restockProduct(product: Product, line: PurchaseLine): Product {
+  return {
+    ...product,
+    tracked: true,
+    depletedAt: null,
+    unit: line.unit || product.unit,
+    measure: line.measure || product.measure,
+    categoryId: line.categoryId || product.categoryId,
+    unitVolume: line.unitVolume > 0 ? line.unitVolume : product.unitVolume || 1,
+    catalogId: product.catalogId || line.catalogId,
+    barcode: product.barcode || line.barcode,
+  };
+}
+
+function resolvePurchaseLine(line: PurchaseLine): PurchaseLine {
+  const named = line.catalogId ? undefined : matchQuickName(line.name);
+  const quick = (line.catalogId ? quickItem(line.catalogId) : undefined) ?? named;
+  const productId = line.productId || quick?.productId;
+  const catalogId = quick?.id ?? line.catalogId;
+  const adoptCatalog = Boolean(named && line.unit === "pcs" && (line.categoryId === "pantry" || !line.categoryId) && (named.unit !== "pcs" || named.categoryId !== "pantry"));
+  const unit = adoptCatalog && named ? named.unit : line.unit || quick?.unit || "pcs";
+  const paid = Number.isFinite(line.paidUnit) ? round2(Math.max(0, line.paidUnit)) : 0;
+  const name = line.name.trim() || (quick ? catalogCanonicalName(quick.id) : "");
+  return {
+    ...line,
+    name,
+    catalogId,
+    productId,
+    categoryId: categoryForLine({ catalogId, productId, categoryId: line.categoryId || quick?.categoryId }),
+    unit,
+    measure: measureOf(unit),
+    unitVolume: line.unitVolume > 0 ? line.unitVolume : 1,
+    quantity: Number.isFinite(line.quantity) ? round2(Math.max(0, line.quantity)) : 0,
+    paidUnit: paid,
+    regularUnit: line.regularUnit != null && Number.isFinite(line.regularUnit) ? round2(line.regularUnit) : null,
+  };
+}
+
+export type PurchaseLine = {
+  name: string;
+  categoryId: string;
+  quantity: number;
+  unit: Unit;
+  measure: Measure;
+  unitVolume: number;
+  paidUnit: number;
+  regularUnit: number | null;
+  promo: boolean;
+  barcode?: string;
+  productId?: string;
+  catalogId?: string;
+};
+
+export function commitPurchase(
+  state: AppState,
+  input: {
+    storeId: string;
+    bankCardId: string | null;
+    purchasedAt: string;
+    currency: CurrencyCode;
+    exchangeRateToBase: number;
+    taxAmount: number;
+    lines: PurchaseLine[];
+  },
+): AppState {
+  let next = state;
+  const items: ReceiptItem[] = [];
+  for (const raw of input.lines) {
+    const line = resolvePurchaseLine(raw);
+    if (!line.name.trim() || !(line.quantity > 0)) continue;
+    const created = ensureProduct(next, line);
+    const regular = line.promo && line.regularUnit == null ? null : line.regularUnit;
+    const saved = lineSaved(line.paidUnit, line.promo ? regular ?? line.paidUnit : regular, line.quantity);
+    items.push({
+      id: uid("ri"),
+      productId: created.product.id,
+      quantity: line.quantity,
+      unitVolume: line.unitVolume,
+      regularUnit: line.promo ? (line.regularUnit ?? line.paidUnit) : line.regularUnit,
+      paidUnit: line.paidUnit,
+      saved: line.promo ? lineSaved(line.paidUnit, line.regularUnit ?? line.paidUnit, line.quantity) : saved,
+      promo: line.promo || saved > 0,
+    });
+    next = {
+      ...created.state,
+      products: created.state.products.map((product) => (product.id === created.product.id ? restockProduct(product, line) : product)),
+    };
+  }
+  if (!items.length) return state;
+  return touch({
+    ...next,
+    receipts: [
+      ...next.receipts,
+      {
+        id: uid("rc"),
+        storeId: input.storeId,
+        bankCardId: input.bankCardId,
+        purchasedAt: input.purchasedAt,
+        currency: input.currency,
+        baseCurrency: next.settings.currency,
+        exchangeRateToBase: input.currency === next.settings.currency ? 1 : input.exchangeRateToBase,
+        taxAmount: round2(Math.max(0, input.taxAmount)),
+        items,
+      },
+    ],
+  });
+}
+
+function localizedProductName(product: Product) {
+  const key = `item.${product.id}`;
+  const label = translate(getLanguage(), key);
+  return label === key ? product.name : label;
+}
+
+export function checkout(
+  state: AppState,
+  input: { storeId: string; bankCardId: string | null; taxRate: number },
+): AppState {
+  const chosen = state.list.filter((item) => item.checked);
+  if (!chosen.length) return state;
+  const groups = new Map<string, PurchaseLine[]>();
+  for (const item of chosen) {
+    const quick = item.catalogId ? quickItem(item.catalogId) : undefined;
+    const productId = item.productId ?? quick?.productId;
+    const product = productId ? state.products.find((entry) => entry.id === productId) : undefined;
+    const unit = item.unit ?? quick?.unit ?? product?.unit ?? "pcs";
+    const paid = item.priceUnset || !Number.isFinite(item.paidUnit) ? 0 : round2(Math.max(0, item.paidUnit));
+    const line: PurchaseLine = {
+      name: item.catalogId ? catalogCanonicalName(item.catalogId) : (product?.name ?? item.customName?.trim() ?? ""),
+      categoryId: categoryForLine(item, product?.categoryId),
+      quantity: Number.isFinite(item.quantity) ? item.quantity : 0,
+      unit,
+      measure: measureOf(unit),
+      unitVolume: product?.unitVolume ?? 1,
+      paidUnit: paid,
+      regularUnit: item.regularUnit != null && Number.isFinite(item.regularUnit) ? item.regularUnit : null,
+      promo: item.regularUnit != null && Number.isFinite(item.regularUnit) && item.regularUnit > paid,
+      barcode: product?.barcode,
+      productId,
+      catalogId: item.catalogId,
+    };
+    const shop = item.targetStoreId || input.storeId;
+    groups.set(shop, [...(groups.get(shop) ?? []), line]);
+  }
+  const subtotal = fromCents(chosen.reduce((sum, item) => sum + (item.priceUnset || !Number.isFinite(item.paidUnit) ? 0 : lineCents(item.paidUnit, item.quantity)), 0));
+  const taxAmount = round2(subtotal * Math.max(0, input.taxRate));
+  const purchasedAt = new Date().toISOString();
+  let next = state;
+  let taxLeft = taxAmount;
+  const entries = [...groups.entries()];
+  entries.forEach(([storeId, lines], index) => {
+    const part = fromCents(lines.reduce((sum, line) => sum + lineCents(line.paidUnit, line.quantity), 0));
+    const share = index === entries.length - 1 ? taxLeft : round2(subtotal > 0 ? taxAmount * (part / subtotal) : 0);
+    taxLeft = round2(taxLeft - share);
+    next = commitPurchase(next, {
+      storeId,
+      bankCardId: input.bankCardId,
+      purchasedAt,
+      currency: state.settings.currency,
+      exchangeRateToBase: 1,
+      taxAmount: Math.max(0, share),
+      lines,
+    });
+  });
+  if (next === state) return state;
+  const checkedIds = new Set(chosen.map((item) => item.id));
+  return { ...next, list: next.list.filter((item) => !checkedIds.has(item.id)) };
+}
+
+export function markFinished(state: AppState, productId: string, now: number): AppState {
+  return {
+    ...state,
+    products: state.products.map((product) =>
+      product.id === productId
+        ? { ...product, tracked: true, depletedAt: new Date(now).toISOString(), cycleBias: clamp(product.cycleBias * 0.75, 0.4, 2.5) }
+        : product,
+    ),
+  };
+}
+
+export function markPlenty(state: AppState, productId: string): AppState {
+  return {
+    ...state,
+    products: state.products.map((product) =>
+      product.id === productId
+        ? { ...product, tracked: true, depletedAt: null, cycleBias: clamp(product.cycleBias * 1.25, 0.4, 2.5) }
+        : product,
+    ),
+  };
+}
+
+export function setTracked(state: AppState, productId: string, tracked: boolean): AppState {
+  return {
+    ...state,
+    products: state.products.map((product) =>
+      product.id === productId ? { ...product, tracked, depletedAt: tracked ? product.depletedAt : null } : product,
+    ),
+  };
+}
+
+export function mergeProducts(state: AppState, keepId: string, dropId: string): AppState {
+  if (keepId === dropId) return state;
+  const keep = state.products.find((product) => product.id === keepId);
+  const drop = state.products.find((product) => product.id === dropId);
+  if (!keep || !drop) return state;
+  return touch({
+    ...state,
+    products: state.products.filter((product) => product.id !== dropId),
+    receipts: state.receipts.map((receipt) => ({
+      ...receipt,
+      items: receipt.items.map((item) => (item.productId === dropId ? { ...item, productId: keepId } : item)),
+    })),
+    list: state.list.map((item) => (item.productId === dropId ? { ...item, productId: keepId, customName: undefined } : item)),
+  });
+}
+
+export function addLoyalty(state: AppState, input: Omit<LoyaltyCard, "id" | "createdAt">): AppState {
+  const card: LoyaltyCard = { ...input, id: uid("loy"), createdAt: new Date().toISOString(), number: input.number.trim() };
+  return touch({ ...state, loyaltyCards: [card, ...state.loyaltyCards] });
+}
+
+export function removeLoyalty(state: AppState, id: string): AppState {
+  return { ...state, loyaltyCards: state.loyaltyCards.filter((card) => card.id !== id) };
+}
+
+export function addBank(state: AppState, input: Omit<BankCard, "id" | "createdAt">): AppState {
+  const lastFour = input.lastFour.replace(/\D/g, "").slice(-4);
+  const card: BankCard = { ...input, lastFour, id: uid("bank"), createdAt: new Date().toISOString() };
+  return touch({ ...state, bankCards: [card, ...state.bankCards] });
+}
+
+export function removeBank(state: AppState, id: string): AppState {
+  return {
+    ...state,
+    bankCards: state.bankCards.filter((card) => card.id !== id),
+    receipts: state.receipts.map((receipt) => (receipt.bankCardId === id ? { ...receipt, bankCardId: null } : receipt)),
+  };
+}
+
+export function addCoupon(
+  state: AppState,
+  input: { storeId: string | null; storeName: string; code: string; discount: string; expiresAt: string | null; notes: string; codeKind?: "qr" | "barcode" },
+): AppState {
+  const coupon: Coupon = {
+    id: uid("cpn"),
+    storeId: input.storeId,
+    storeName: input.storeName.trim(),
+    code: input.code.trim(),
+    discount: input.discount.trim(),
+    expiresAt: input.expiresAt,
+    notes: input.notes.trim(),
+    used: false,
+    createdAt: new Date().toISOString(),
+    ...(input.codeKind ? { codeKind: input.codeKind } : {}),
+  };
+  return touch({ ...state, coupons: [coupon, ...(state.coupons ?? [])] });
+}
+
+export function setCouponUsed(state: AppState, id: string, used: boolean): AppState {
+  return touch({
+    ...state,
+    coupons: (state.coupons ?? []).map((coupon) => (coupon.id === id ? { ...coupon, used } : coupon)),
+  });
+}
+
+export function removeCoupon(state: AppState, id: string): AppState {
+  return touch({ ...state, coupons: (state.coupons ?? []).filter((coupon) => coupon.id !== id) });
+}
+
+export function couponIsActive(coupon: Coupon, today: string) {
+  if (coupon.used) return false;
+  return !coupon.expiresAt || coupon.expiresAt >= today;
+}
+
+export function couponsForStore(state: AppState, storeId: string, today: string) {
+  const store = state.stores.find((item) => item.id === storeId);
+  const name = store?.name.trim().toLowerCase() ?? "";
+  return (state.coupons ?? []).filter((coupon) => {
+    if (!couponIsActive(coupon, today)) return false;
+    if (coupon.storeId) return coupon.storeId === storeId;
+    return Boolean(name) && coupon.storeName.trim().toLowerCase() === name;
+  });
+}
+
+export function addStore(
+  state: AppState,
+  input: { name: string; category: StoreCategory; tone: Tone; address?: string },
+): AppState {
+  const place = state.settings.anchor ?? placeFor(state.settings.country);
+  const store: Store = {
+    id: uid("store"),
+    name: input.name.trim(),
+    region: state.settings.region,
+    country: state.settings.country,
+    tone: input.tone,
+    preferred: true,
+    system: false,
+    category: input.category,
+    address: input.address?.trim() || undefined,
+    lat: place.lat + (Math.random() - 0.5) * 0.02,
+    lng: place.lng + (Math.random() - 0.5) * 0.02,
+  };
+  return touch({ ...state, stores: [...state.stores, store] });
+}
+
+export function togglePreferred(state: AppState, storeId: string): AppState {
+  return {
+    ...state,
+    stores: state.stores.map((store) => (store.id === storeId ? { ...store, preferred: !store.preferred } : store)),
+  };
+}
+
+export function removeStore(state: AppState, storeId: string): AppState {
+  const store = state.stores.find((item) => item.id === storeId);
+  if (!store || store.system) return state;
+  return { ...state, stores: state.stores.filter((item) => item.id !== storeId) };
+}
+
+export function productByBarcode(state: AppState, code: string) {
+  const digits = code.replace(/\D/g, "");
+  return state.products.find((product) => product.barcode === code || product.barcode === digits);
+}
+
+export function regionDefaults(region: AppState["settings"]["region"], country?: string) {
+  const info = regionById(region);
+  const chosen = info.countries.find((item) => item.id === country) ?? info.countries[0]!;
+  return {
+    country: chosen.id,
+    currency: chosen.currency,
+    unitSystem: info.unitSystem,
+    place: placeFor(chosen.id),
+    stores: storesFor(region, chosen.id),
+  };
+}
+
+export function blankCategories() {
+  return CATEGORY_SEEDS.map((category) => ({ ...category }));
+}
+
+export const BARCODE_FORMATS: BarcodeFormat[] = ["EAN13", "EAN8", "CODE128", "CODE39", "QR", "AZTEC", "PDF417"];
+export const PAY_NETWORKS: PayNetwork[] = ["VISA", "MASTERCARD", "AMEX", "INTERAC", "OTHER"];

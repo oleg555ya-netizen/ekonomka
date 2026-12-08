@@ -1,0 +1,14 @@
+---
+description: After app changes, refresh the phone QR code
+alwaysApply: true
+---
+
+# QR after changes
+
+After any change the user can check in Ekonomka, regenerate the desktop QR before the reply is finished.
+
+- File: `C:\Users\USER\Desktop\ekonomka-qr.png`
+- URL: `http://<current Wi-Fi IPv4>:8080/`
+- The preview must answer on port 8080. If it is down, start `npm run dev` first, then write the PNG.
+- Use the `qrcode` package already in the project. Do not point the code at Expo Go.
+- Skip this only when the turn did not change the app (a question, or a QR-only refresh that is already done).

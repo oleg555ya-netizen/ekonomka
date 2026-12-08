@@ -1,0 +1,36 @@
+{
+  "url": "http://127.0.0.1:8080/",
+  "viewports": {
+    "desktop": {
+      "width": 1280,
+      "height": 800,
+      "status": 200,
+      "title": "Ekonomka",
+      "hasCanvas": false,
+      "bodyTextLen": 31,
+      "bodyTextHash": "ef9efde375f2d353f495a825163e0e321f05fa8e1eff51b3e56d96ffd7c77f50",
+      "bodyTextPrefix": "EKONOMKA Smart grocery & budget",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/audit-dev.png"
+    },
+    "mobile": {
+      "width": 390,
+      "height": 844,
+      "status": 200,
+      "title": "Ekonomka",
+      "hasCanvas": false,
+      "bodyTextLen": 380,
+      "bodyTextHash": "4fd6a3c294dbcf4df8ee00ffbc4c6c92f40a728c70bfadfe3a2aeeb7a3b1ae31",
+      "bodyTextPrefix": "EKONOMKA Smart grocery & budget Savvy spending, a live cart, and",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/audit-dev-mobile.png"
+    }
+  },
+  "brandWarnings": [],
+  "authWarnings": [],
+  "verdictFile": "/workspace/screenshots/audit-dev.json"
+}

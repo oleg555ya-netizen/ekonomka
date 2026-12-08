@@ -1,0 +1,311 @@
+import { useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { toast } from "sonner";
+import { authEnabled } from "@/lib/auth/flag";
+import { useCurrentUserState } from "@/lib/auth/use-current-user";
+import { activeDeals } from "@/lib/ekonomka/analytics";
+import { LANGUAGES } from "@/lib/ekonomka/catalog";
+import { useCart } from "@/lib/ekonomka/context";
+import { acceptPrivacy, setConsents, setHouseholdName, setLanguage, setNotify, togglePreferred, toggleSpendVisible } from "@/lib/ekonomka/mutate";
+import { SPEND_IDS } from "@/lib/ekonomka/types";
+import { buildSeed } from "@/lib/ekonomka/seed";
+import { canUse, proTestSwitcherEnabled, resolveAccess, setTestTier } from "@/lib/ekonomka/upgrade";
+import { setActiveLanguage, useT } from "@/lib/ekonomka/i18n";
+import { ConsentModal, PrivacyModal } from "./privacy-policy";
+import { SubscriptionPanel } from "./subscription-panel";
+import { useSheet } from "./sheet-context";
+import { BackButton, PageHeader, StoreMark, btnPrimary, btnSecondary } from "./ui";
+
+function download(filename: string, text: string, type: string) {
+  const blob = new Blob([text], { type });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+export function SettingsView() {
+  const { state, update, replace, wipe, mode, sync } = useCart();
+  const { open } = useSheet();
+  const { user } = useCurrentUserState();
+  const [confirm, setConfirm] = useState<"none" | "reset" | "wipe">("none");
+  const [name, setName] = useState(state.settings.householdName);
+  const [policyOpen, setPolicyOpen] = useState(false);
+  const [consentOpen, setConsentOpen] = useState(false);
+  const t = useT();
+
+  function exportJson() {
+    const payload = { ...state, deals: activeDeals(state, Date.now()) };
+    download("ekonomka.json", JSON.stringify(payload, null, 2), "application/json");
+  }
+
+  function exportCsv() {
+    const lines = ["date,store,product,qty,paid,regular,saved,currency"];
+    for (const receipt of state.receipts) {
+      const store = state.stores.find((item) => item.id === receipt.storeId)?.name ?? "";
+      for (const item of receipt.items) {
+        const product = state.products.find((entry) => entry.id === item.productId)?.name ?? "";
+        lines.push([receipt.purchasedAt, store, product, item.quantity, item.paidUnit, item.regularUnit ?? "", item.saved, receipt.currency].join(","));
+      }
+    }
+    download("ekonomka.csv", lines.join("\n"), "text/csv");
+  }
+
+  return (
+    <main className="mx-auto grid w-full gap-4 overflow-x-hidden px-4 pt-4 pb-32 sm:px-6 md:px-8 lg:grid-cols-2">
+      <BackButton fallback="/" label={t("common.back")} className="lg:col-span-2" />
+      <PageHeader className="lg:col-span-2" kicker="Ekonomka" title={t("set.title")} />
+      <section className="rounded-card bg-card p-4 shadow-card">
+        <p className="text-sm text-muted">{t("set.householdHint")}</p>
+        <form
+          className="mt-3 flex gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            update((current) => setHouseholdName(current, name));
+            toast(t("set.savedName"));
+          }}
+        >
+          <input className="h-12 min-w-0 flex-1 rounded-2xl border border-line bg-paper px-3" value={name} onChange={(event) => setName(event.target.value)} />
+          <button type="submit" className="h-12 rounded-full bg-primary px-4 font-bold text-paper">
+            {t("common.save")}
+          </button>
+        </form>
+        <button
+          type="button"
+          className={`${btnSecondary} mt-2`}
+          onClick={() => {
+            if (!canUse(state, "household")) {
+              open({ id: "pro" });
+              return;
+            }
+            toast(t("set.inviteToast"));
+          }}
+        >
+          {t("set.invite")}
+        </button>
+      </section>
+      <section className="grid gap-2">
+        <h2 className="font-display text-2xl">{t("set.language")}</h2>
+        <p className="text-sm text-muted">{t("set.languageHint")}</p>
+        <div className="flex flex-wrap gap-2">
+          {LANGUAGES.map((language) => (
+            <button
+              key={language.id}
+              type="button"
+              className={`h-10 rounded-full px-3 text-sm font-bold ${state.settings.language === language.id ? "bg-ink text-paper" : "bg-card"}`}
+              onClick={() => {
+                setActiveLanguage(language.id);
+                update((current) => setLanguage(current, language.id));
+                toast(language.native);
+              }}
+            >
+              {language.native}
+            </button>
+          ))}
+        </div>
+      </section>
+      <section className="grid gap-2">
+        <h2 className="font-display text-2xl">{t("set.regionTitle")}</h2>
+        <p className="text-sm">
+          {t(`region.${state.settings.region}`)} · {t(`country.${state.settings.country}`)} · {state.settings.placeName}
+        </p>
+        <button type="button" className={btnSecondary} onClick={() => update((current) => ({ ...current, settings: { ...current.settings, onboarded: false } }))}>
+          {t("set.changeRegion")}
+        </button>
+        <button type="button" className={btnSecondary} onClick={() => open({ id: "store" })}>
+          {t("set.addShop")}
+        </button>
+        <ul className="grid gap-2">
+          {state.stores
+            .filter((store) => !store.system || (store.region === state.settings.region && store.country === state.settings.country))
+            .map((store) => (
+              <li key={store.id} className="flex items-center gap-2">
+                <StoreMark name={store.name} tone={store.tone} />
+                <span className="flex-1 text-sm font-bold">{store.name}</span>
+                <button type="button" className="h-10 rounded-full bg-card px-3 text-sm font-bold" onClick={() => update((current) => togglePreferred(current, store.id))}>
+                  {store.preferred ? t("set.favorite") : t("common.add")}
+                </button>
+              </li>
+            ))}
+        </ul>
+      </section>
+      <section className="grid gap-2">
+        <h2 className="font-display text-2xl">{t("set.spend")}</h2>
+        <div className="flex flex-wrap gap-2">
+          {SPEND_IDS.map((id) => (
+            <button key={id} type="button" className={`h-10 rounded-full px-3 text-sm font-bold ${state.settings.spendVisible[id] !== false ? "bg-ink text-paper" : "bg-card text-muted"}`} onClick={() => update((current) => toggleSpendVisible(current, id))}>
+              {t(`spend.${id}`)}
+            </button>
+          ))}
+        </div>
+      </section>
+      <button
+        type="button"
+        className={btnSecondary}
+        onClick={() => {
+          const next = !state.settings.notify;
+          update((current) => setNotify(current, next));
+          if (!next) {
+            toast(t("set.remindersOffToast"));
+            return;
+          }
+          if (!("Notification" in window)) {
+            toast(t("set.noNotifications"));
+            return;
+          }
+          void Notification.requestPermission().then((permission) => {
+            if (permission === "granted") new Notification("Ekonomka", { body: t("set.notificationBody") });
+            else toast(t("set.notificationsBlocked"));
+          });
+        }}
+      >
+        {state.settings.notify ? t("set.remindersOn") : t("set.remindersOff")}
+      </button>
+      <section className="grid gap-2 rounded-card bg-card p-4 shadow-card">
+        <h2 className="font-display text-2xl">{t("privacy.settings")}</h2>
+        <p className="text-sm">
+          {state.settings.privacyConsentAccepted
+            ? t("privacy.statusOn", {
+                version: state.settings.privacyConsentVersion || "2026.1",
+                date: state.settings.privacyConsentTimestamp ? new Date(state.settings.privacyConsentTimestamp).toLocaleString() : "",
+              })
+            : t("privacy.statusOff")}
+        </p>
+        <button type="button" className={btnSecondary} onClick={() => setPolicyOpen(true)}>
+          {t("privacy.open")}
+        </button>
+        <button type="button" className={btnSecondary} onClick={() => setConsentOpen(true)}>
+          {t("consent.review")}
+        </button>
+        <p className="text-sm text-muted">
+          {t("consent.geo")}: {state.settings.consentGeo ? t("cal.on") : t("cal.off")}
+        </p>
+        <p className="text-sm text-muted">
+          {t("consent.cookies")}: {state.settings.consentCookies ? t("cal.on") : t("cal.off")}
+        </p>
+        <p className="text-sm text-muted">
+          {t("consent.data")}: {state.settings.consentData ? t("cal.on") : t("cal.off")}
+        </p>
+      </section>
+      <ConsentModal
+        open={consentOpen}
+        initial={{ geo: state.settings.consentGeo, cookies: state.settings.consentCookies, data: state.settings.consentData }}
+        onClose={() => setConsentOpen(false)}
+        onSave={(choice) => {
+          update((current) => setConsents(current, choice));
+          setConsentOpen(false);
+          toast(t("consent.saved"));
+        }}
+      />
+      {(() => {
+        const access = resolveAccess(state.settings);
+        return (
+          <section className="grid gap-2 rounded-card bg-card p-4 shadow-card">
+            <h2 className="font-display text-2xl">{t("tier.now", { tier: access.tier })}</h2>
+            <p className="text-sm text-ink">{t(`tier.source.${access.source}`)}</p>
+            {access.source === "test-pro" || access.source === "test-free" ? <p className="text-sm text-muted">{t("test.note")}</p> : null}
+            {proTestSwitcherEnabled() ? (
+              <div className="grid grid-cols-3 gap-2">
+                {(["auto", "free", "pro"] as const).map((tier) => (
+                  <button
+                    key={tier}
+                    type="button"
+                    className={state.settings.testTier === tier ? btnPrimary : btnSecondary}
+                    onClick={() => update((current) => setTestTier(current, tier))}
+                  >
+                    {t(`test.${tier}`)}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </section>
+        );
+      })()}
+      <SubscriptionPanel />
+      <section className="grid gap-2">
+        <h2 className="font-display text-2xl">{t("set.data")}</h2>
+        <p className="text-sm text-muted">{mode === "user" ? t("set.signedIn", { sync: t(`sync.${sync}`) }) : t("set.guest")}</p>
+        <button type="button" className={btnSecondary} onClick={exportCsv}>
+          {t("set.exportCsv")}
+        </button>
+        <button type="button" className={btnSecondary} onClick={exportJson}>
+          {t("set.exportJson")}
+        </button>
+        {confirm === "reset" ? (
+          <button
+            type="button"
+            className={btnPrimary}
+            onClick={() => {
+              replace(
+                buildSeed({
+                  region: state.settings.region,
+                  country: state.settings.country,
+                  currency: state.settings.currency,
+                  unitSystem: state.settings.unitSystem,
+                  budget: state.settings.monthlyBudget,
+                  startDay: state.settings.budgetStartDay,
+                  language: state.settings.language,
+                  onboarded: true,
+                  fresh: false,
+                  radiusKm: state.settings.searchRadiusKm,
+                }),
+              );
+              setConfirm("none");
+              toast(t("set.reloaded"));
+            }}
+          >
+            {t("set.reloadConfirm")}
+          </button>
+        ) : (
+          <button type="button" className={btnSecondary} onClick={() => setConfirm("reset")}>
+            {t("set.reload")}
+          </button>
+        )}
+        {confirm === "wipe" ? (
+          <button
+            type="button"
+            className="h-12 rounded-full bg-alert font-bold text-paper"
+            onClick={() => {
+              void wipe();
+              setConfirm("none");
+              toast(t("set.wiped"));
+            }}
+          >
+            {t("set.wipeConfirm")}
+          </button>
+        ) : (
+          <button type="button" className={btnSecondary} onClick={() => setConfirm("wipe")}>
+            {t("set.wipe")}
+          </button>
+        )}
+        {authEnabled && user && !user.isDevFallback ? (
+          <button
+            type="button"
+            className={btnSecondary}
+            onClick={() => {
+              void import("@/lib/auth/client").then((mod) => mod.signOut("/"));
+            }}
+          >
+            {t("set.signOut")}
+          </button>
+        ) : null}
+        {authEnabled && !user ? (
+          <Link to="/login" className={`${btnSecondary}`}>
+            {t("set.signIn")}
+          </Link>
+        ) : null}
+      </section>
+      <PrivacyModal
+        open={policyOpen}
+        mode="policy"
+        onClose={() => setPolicyOpen(false)}
+        onAccept={() => {
+          update((current) => acceptPrivacy(current));
+          setPolicyOpen(false);
+        }}
+      />
+    </main>
+  );
+}

@@ -1,0 +1,286 @@
+export const APP_VERSION = 2 as const;
+
+export type RegionCode = "UA" | "EU" | "US" | "CA";
+export type CurrencyCode = "USD" | "EUR" | "UAH" | "CAD" | "PLN" | "GBP" | "CZK";
+export type UnitSystem = "METRIC" | "IMPERIAL";
+export type SubscriptionTier = "FREE" | "PRO";
+export type Unit = "pcs" | "kg" | "g" | "l" | "ml" | "oz" | "lb";
+export type Measure = "mass" | "volume" | "count";
+export type Tone = "navy" | "teal" | "persimmon" | "sand" | "mist";
+export type StoreCategory = "grocery" | "drugstore" | "home" | "online" | "bakery" | "market" | "other";
+export type BarcodeFormat = "EAN13" | "EAN8" | "CODE128" | "CODE39" | "QR" | "AZTEC" | "PDF417";
+export type PayNetwork = "VISA" | "MASTERCARD" | "AMEX" | "INTERAC" | "OTHER";
+export type ListReason = "manual" | "prediction" | "discount";
+export type StockStatus = "in_stock" | "running_low" | "empty" | "insufficient" | "untracked";
+export type DistanceUnit = "auto" | "km" | "m" | "mi" | "yd";
+export type SpendId = "groceries" | "utilities" | "transport" | "subscriptions" | "beauty" | "pets" | "health" | "personal" | "gifts";
+export type LedgerType = "INCOME" | "REFUND" | "EXPENSE";
+
+export const SPEND_IDS: SpendId[] = ["groceries", "utilities", "transport", "subscriptions", "beauty", "pets", "health", "personal", "gifts"];
+
+export const HIDEABLE_SPEND: SpendId[] = ["personal", "gifts"];
+
+export const SPEND_SUBS: { id: string; parentId: SpendId }[] = [
+  { id: "groceries.fresh", parentId: "groceries" },
+  { id: "groceries.pantry", parentId: "groceries" },
+  { id: "utilities.electric", parentId: "utilities" },
+  { id: "utilities.internet", parentId: "utilities" },
+  { id: "transport.fuel", parentId: "transport" },
+  { id: "transport.transit", parentId: "transport" },
+  { id: "subscriptions.streaming", parentId: "subscriptions" },
+  { id: "subscriptions.software", parentId: "subscriptions" },
+  { id: "beauty.skin", parentId: "beauty" },
+  { id: "beauty.hair", parentId: "beauty" },
+  { id: "pets.food", parentId: "pets" },
+  { id: "pets.care", parentId: "pets" },
+  { id: "health.pharmacy", parentId: "health" },
+  { id: "health.clinic", parentId: "health" },
+  { id: "personal.cash", parentId: "personal" },
+  { id: "personal.other", parentId: "personal" },
+  { id: "gifts.presents", parentId: "gifts" },
+  { id: "gifts.events", parentId: "gifts" },
+];
+
+export type Allocation = { target: string; amount: number };
+
+export type LedgerEntry = {
+  id: string;
+  entryType: LedgerType;
+  netAmount: number;
+  taxReservedAmount: number;
+  categoryId: SpendId | null;
+  subcategoryId: string | null;
+  note: string;
+  createdAt: string;
+  allocations: Allocation[];
+  hiddenFromHousehold: boolean;
+};
+
+export type LatLng = { lat: number; lng: number };
+
+export type Settings = {
+  language: string;
+  region: RegionCode;
+  country: string;
+  currency: CurrencyCode;
+  unitSystem: UnitSystem;
+  budgetStartDay: number;
+  budgetSpan: 1 | 3 | 6 | 12 | "custom";
+  budgetAnchor: string | null;
+  budgetRangeEnd: string | null;
+  monthlyBudget: number;
+  rolloverEnabled: boolean;
+  rolloverIn: number;
+  rolloverPending: boolean;
+  rolloverOffer: number;
+  subscriptionTier: SubscriptionTier;
+  searchRadiusKm: number;
+  radiusMeters: number;
+  distanceUnit: DistanceUnit;
+  closedNetSavingsAmount: number;
+  lastSettledPeriodStart: string;
+  spendVisible: Record<SpendId, boolean>;
+  householdView: boolean;
+  anchor: LatLng | null;
+  placeName: string;
+  notify: boolean;
+  lowThreshold: number;
+  onboarded: boolean;
+  fresh: boolean;
+  householdId: string;
+  householdName: string;
+  privacyConsentAccepted: boolean;
+  privacyConsentVersion: string;
+  privacyConsentTimestamp: string | null;
+  consentGeo: boolean;
+  consentGeoAt: string | null;
+  consentCookies: boolean;
+  consentCookiesAt: string | null;
+  consentData: boolean;
+  consentDataAt: string | null;
+  subscriptionInterval: "month" | "year" | null;
+  subscriptionPeriodEnd: string | null;
+  subscriptionStatus: "none" | "active" | "trialing" | "canceled" | "past_due";
+  ocrScans: number;
+  ocrPeriodKey: string;
+  testTier: "auto" | "free" | "pro";
+};
+
+export type Category = {
+  id: string;
+  name: string;
+  icon: string;
+  defaultCycleDays: number;
+};
+
+export type Store = {
+  id: string;
+  name: string;
+  region: RegionCode | null;
+  country: string | null;
+  tone: Tone;
+  preferred: boolean;
+  system: boolean;
+  category: StoreCategory;
+  address?: string;
+  lat?: number;
+  lng?: number;
+};
+
+export type Product = {
+  id: string;
+  name: string;
+  normalizedName: string;
+  brand?: string;
+  barcode?: string;
+  categoryId: string;
+  unit: Unit;
+  measure: Measure;
+  unitVolume: number;
+  tracked: boolean;
+  cycleBias: number;
+  depletedAt: string | null;
+  catalogId?: string;
+};
+
+export type ReceiptItem = {
+  id: string;
+  productId: string;
+  quantity: number;
+  unitVolume: number;
+  regularUnit: number | null;
+  paidUnit: number;
+  saved: number;
+  promo: boolean;
+};
+
+export type Receipt = {
+  id: string;
+  storeId: string;
+  bankCardId: string | null;
+  purchasedAt: string;
+  currency: CurrencyCode;
+  baseCurrency: CurrencyCode;
+  exchangeRateToBase: number;
+  taxAmount: number;
+  items: ReceiptItem[];
+};
+
+export type ListItem = {
+  id: string;
+  productId?: string;
+  customName?: string;
+  quantity: number;
+  paidUnit: number;
+  priceUnset?: boolean;
+  regularUnit: number | null;
+  targetStoreId?: string;
+  categoryId?: string;
+  unit?: Unit;
+  catalogId?: string;
+  inCart: boolean;
+  checked: boolean;
+  reason: ListReason;
+};
+
+export type LoyaltyCard = {
+  id: string;
+  storeId: string | null;
+  customStoreName: string | null;
+  number: string;
+  format: BarcodeFormat;
+  tone: Tone;
+  notes: string;
+  createdAt: string;
+};
+
+export type BankCard = {
+  id: string;
+  alias: string;
+  bankName: string;
+  lastFour: string;
+  network: PayNetwork;
+  currency: CurrencyCode;
+  tone: Tone;
+  createdAt: string;
+};
+
+export type Coupon = {
+  id: string;
+  storeId: string | null;
+  storeName: string;
+  code: string;
+  discount: string;
+  expiresAt: string | null;
+  notes: string;
+  used: boolean;
+  createdAt: string;
+  codeKind?: "qr" | "barcode";
+};
+
+export type AppState = {
+  version: typeof APP_VERSION;
+  settings: Settings;
+  categories: Category[];
+  stores: Store[];
+  products: Product[];
+  receipts: Receipt[];
+  list: ListItem[];
+  loyaltyCards: LoyaltyCard[];
+  bankCards: BankCard[];
+  ledger: LedgerEntry[];
+  coupons: Coupon[];
+};
+
+export type Forecast = {
+  status: StockStatus;
+  ratio: number;
+  cyclePerUnit: number;
+  lifeDays: number;
+  elapsedDays: number;
+  daysLeft: number;
+  purchaseCount: number;
+  coldStart: boolean;
+};
+
+export type PurchasePoint = {
+  at: number;
+  qty: number;
+  paidUnit: number;
+  regularUnit: number | null;
+  storeId: string;
+  receiptId: string;
+  promo: boolean;
+  currency: CurrencyCode;
+  baseCurrency: CurrencyCode;
+  rate: number;
+};
+
+export type Deal = {
+  id: string;
+  storeId: string;
+  productId: string;
+  title: string;
+  regular: number;
+  promo: number;
+  currency: CurrencyCode;
+  sponsored: boolean;
+  affiliateUrl: string | null;
+  validFrom: string;
+  validTo: string;
+  offerVolume: number | null;
+};
+
+export type SetupDraft = {
+  language: string;
+  region: RegionCode;
+  country: string;
+  currency: CurrencyCode;
+  unitSystem: UnitSystem;
+  budget: number;
+  startDay: number;
+  preferredIds: string[];
+  anchor: LatLng | null;
+  placeName: string;
+  radiusKm: number;
+};

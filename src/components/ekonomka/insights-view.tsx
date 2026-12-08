@@ -1,0 +1,285 @@
+import { useMemo, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
+import { budgetSnapshot, categoryNet, inflationIndex, periodSpendBy, savingsByStore, topSavedProducts, visibleLedger } from "@/lib/ekonomka/analytics";
+import { useCart } from "@/lib/ekonomka/context";
+import { formatMoney } from "@/lib/ekonomka/money";
+import { removeLedgerEntry, setHouseholdView, toggleLedgerHidden } from "@/lib/ekonomka/mutate";
+import { useT } from "@/lib/ekonomka/i18n";
+import { HIDEABLE_SPEND, SPEND_IDS } from "@/lib/ekonomka/types";
+import { canUse, isProActive } from "@/lib/ekonomka/upgrade";
+import { PeriodPanel } from "./calendar";
+import { useSheet } from "./sheet-context";
+import { PageHeader } from "./ui";
+
+const COLORS = ["var(--color-chart-1)", "var(--color-chart-2)", "var(--color-chart-3)", "var(--color-chart-4)", "var(--color-chart-5)"];
+
+const ANALYTICS_TABS = ["category", "store", "savings", "card"] as const;
+type AnalyticsTab = (typeof ANALYTICS_TABS)[number];
+
+const TAB_LABEL: Record<AnalyticsTab, string> = {
+  category: "ins.byCategory",
+  store: "ins.byShop",
+  savings: "ins.savedByShop",
+  card: "ins.byCard",
+};
+
+function listName(products: { id: string; name: string }[], id: string, t: (key: string) => string) {
+  const product = products.find((item) => item.id === id);
+  if (!product) return id;
+  const key = `item.${product.id}`;
+  const label = t(key);
+  return label === key ? product.name : label;
+}
+
+export function InsightsView() {
+  const { state, update } = useCart();
+  const { open } = useSheet();
+  const t = useT();
+  const now = useMemo(() => Date.now(), [state]);
+  const snap = budgetSnapshot(state, now);
+  const categories = periodSpendBy(state, now, "category").map((row) => {
+    const catKey = `cat.${row.id}`;
+    const spendKey = `spend.${row.id}`;
+    const cat = t(catKey);
+    const spend = t(spendKey);
+    const name = cat !== catKey ? cat : spend !== spendKey ? spend : t("common.other");
+    return { id: row.id, name, value: row.value, count: row.count };
+  });
+  const stores = periodSpendBy(state, now, "store");
+  const cards = periodSpendBy(state, now, "card");
+  const savedStores = savingsByStore(state, now);
+  const savedProducts = topSavedProducts(state, now);
+  const inflation = isProActive(state.settings) ? inflationIndex(state, now) : null;
+  const household = state.settings.householdView;
+  const [asMember, setAsMember] = useState(false);
+  const [tab, setTab] = useState<AnalyticsTab>("category");
+  const conceal = household && asMember;
+  const categoryTotal = categories.reduce((sum, row) => sum + Math.max(0, row.value), 0);
+  const savingsTotal = savedStores.reduce((sum, row) => sum + row.value, 0);
+
+  return (
+    <main className="mx-auto grid w-full gap-4 overflow-x-hidden px-4 pt-4 pb-32 sm:px-6 md:grid-cols-2 md:px-8 lg:grid-cols-3">
+      <PageHeader
+        className="md:col-span-2 lg:col-span-3"
+        kicker={t("ins.kicker")}
+        title={t("ins.title")}
+        action={
+          <Link to="/settings" className="text-sm font-bold text-primary">
+            {t("common.settings")}
+          </Link>
+        }
+      />
+      <section className="grid grid-cols-2 gap-2">
+        <article className="rounded-card bg-card p-3 shadow-card">
+          <p className="text-sm font-bold text-muted">{t("ins.spent")}</p>
+          <p className="font-display text-2xl">{formatMoney(snap.spent, state.settings.currency)}</p>
+        </article>
+        <article className="rounded-card bg-primary-soft p-3">
+          <p className="text-sm font-bold text-primary">{t("ins.saved")}</p>
+          <p className="font-display text-2xl">{formatMoney(snap.saved + state.settings.closedNetSavingsAmount, state.settings.currency)}</p>
+        </article>
+      </section>
+      <section className="rounded-card bg-card p-3 shadow-card md:col-span-2 lg:col-span-3">
+        <div className="mb-2 flex items-center justify-between">
+          <h2 className="font-display text-2xl">{t("ins.calendar")}</h2>
+          <button type="button" className="text-sm font-bold text-primary" onClick={() => open({ id: "calendar" })}>
+            {t("ins.editStart")}
+          </button>
+        </div>
+        <PeriodPanel />
+      </section>
+      <section className="min-w-0 rounded-card bg-card p-3 shadow-card md:col-span-2 lg:col-span-3">
+        <div role="tablist" aria-label={t("ins.title")} className="flex gap-2 overflow-x-auto overscroll-x-contain pb-1">
+          {ANALYTICS_TABS.map((id) => {
+            const active = tab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                id={`analytics-tab-${id}`}
+                aria-selected={active}
+                aria-controls={`analytics-panel-${id}`}
+                className={`min-h-11 shrink-0 touch-manipulation rounded-full px-4 text-sm font-bold ${active ? "bg-ink text-paper" : "bg-line text-ink"}`}
+                onClick={() => setTab(id)}
+              >
+                {t(TAB_LABEL[id])}
+              </button>
+            );
+          })}
+        </div>
+        <div role="tabpanel" id={`analytics-panel-${tab}`} aria-labelledby={`analytics-tab-${tab}`} className="mt-3">
+          {tab === "category" ? (
+            categories.length === 0 ? (
+              <p className="text-sm text-muted">{t("ins.noSpend")}</p>
+            ) : (
+              <div className="grid gap-3 md:grid-cols-[16rem_1fr] md:items-center">
+                <div className="h-56">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie data={categories.filter((row) => row.value > 0)} dataKey="value" nameKey="name" innerRadius={48} outerRadius={76}>
+                        {categories.filter((row) => row.value > 0).map((entry, index) => (
+                          <Cell key={entry.id} fill={COLORS[index % COLORS.length]} />
+                        ))}
+                      </Pie>
+                      <Tooltip formatter={(value) => formatMoney(Number(value), state.settings.currency)} />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+                <ul className="grid gap-3">
+                  {categories.map((row, index) => {
+                    const share = categoryTotal > 0 ? Math.max(0, row.value) / categoryTotal : 0;
+                    return (
+                      <li key={row.id}>
+                        <div className="flex items-baseline justify-between gap-3 text-sm font-semibold">
+                          <span className="min-w-0 truncate">{row.name}</span>
+                          <span className="font-sans tabular-nums">{formatMoney(row.value, state.settings.currency)}</span>
+                        </div>
+                        <div className="mt-1 h-2 overflow-hidden rounded-full bg-line">
+                          <div className="h-full rounded-full" style={{ width: `${Math.round(share * 100)}%`, background: COLORS[index % COLORS.length] }} />
+                        </div>
+                        <p className="mt-1 text-sm font-sans text-muted tabular-nums">{Math.round(share * 100)}%</p>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )
+          ) : null}
+          {tab === "store" ? (
+            <ul className="grid gap-2">
+              {stores.length === 0 ? <li className="text-sm text-muted">{t("ins.noReceipts")}</li> : null}
+              {stores.map((row) => (
+                <li key={row.id} className="flex items-baseline justify-between gap-3 text-sm font-semibold">
+                  <span className="min-w-0">
+                    <span className="block truncate">{state.stores.find((store) => store.id === row.id)?.name ?? t("ins.shop")}</span>
+                    <span className="text-sm font-sans font-medium text-muted tabular-nums">{t("ins.itemCount", { count: row.count })}</span>
+                  </span>
+                  <span className="font-sans tabular-nums">{formatMoney(row.value, state.settings.currency)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {tab === "savings" ? (
+            <div className="grid gap-3">
+              {savedStores.length === 0 ? (
+                <p className="text-sm text-muted">{t("ins.noSavings")}</p>
+              ) : (
+                <p className="flex items-baseline justify-between text-sm font-bold">
+                  <span>{t("ins.totalSaved")}</span>
+                  <span className="font-sans tabular-nums">{formatMoney(savingsTotal, state.settings.currency)}</span>
+                </p>
+              )}
+              <ul className="grid gap-2">
+                {savedStores.map((row) => (
+                  <li key={row.id} className="flex items-baseline justify-between gap-3 text-sm font-semibold">
+                    <span className="min-w-0 truncate">{state.stores.find((store) => store.id === row.id)?.name ?? t("ins.shop")}</span>
+                    <span className="font-sans tabular-nums">{formatMoney(row.value, state.settings.currency)}</span>
+                  </li>
+                ))}
+                {savedProducts.map((row) => (
+                  <li key={row.id} className="flex items-baseline justify-between gap-3 text-sm text-muted">
+                    <span className="min-w-0 truncate">{listName(state.products, row.id, t)}</span>
+                    <span className="font-sans tabular-nums">{formatMoney(row.value, state.settings.currency)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {tab === "card" ? (
+            <ul className="grid gap-2">
+              {cards.length === 0 ? <li className="text-sm text-muted">{t("ins.noSpend")}</li> : null}
+              {cards.map((row) => (
+                <li key={row.id} className="flex items-baseline justify-between gap-3 text-sm font-semibold">
+                  <span className="min-w-0 truncate">
+                    {row.id === "none" ? t("ins.noCard") : state.bankCards.find((card) => card.id === row.id)?.alias ?? t("wallet.cards")}
+                  </span>
+                  <span className="font-sans tabular-nums">{formatMoney(row.value, state.settings.currency)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      </section>
+      <section className="rounded-card bg-card p-3 shadow-card">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h2 className="font-display text-2xl">{t("money.title")}</h2>
+          <button type="button" className="text-sm font-bold text-primary" onClick={() => open({ id: "voice" })}>
+            {t("voice.hold")}
+          </button>
+        </div>
+        <p className="text-sm text-muted">{t("money.optional")}</p>
+        <p className="mt-2 text-sm font-bold">
+          {t("home.closed")} · {formatMoney(state.settings.closedNetSavingsAmount, state.settings.currency)}
+        </p>
+        <button
+          type="button"
+          className="mt-2 text-sm font-bold text-primary"
+          onClick={() => {
+            const next = !state.settings.householdView;
+            if (next && !canUse(state, "household")) {
+              open({ id: "pro" });
+              return;
+            }
+            if (!next) setAsMember(false);
+            update((current) => setHouseholdView(current, next));
+          }}
+        >
+          {household ? t("set.asAuthor") : t("set.asHousehold")}
+        </button>
+        {household ? (
+          <button type="button" className="mt-1 text-sm font-bold text-primary" onClick={() => setAsMember((value) => !value)}>
+            {asMember ? t("set.asAuthor") : t("set.asHousehold")}
+          </button>
+        ) : null}
+        <ul className="mt-3 grid gap-3">
+          {SPEND_IDS.filter((id) => state.settings.spendVisible[id] !== false).map((id) => (
+            <li key={id}>
+              <div className="flex items-center justify-between">
+                <p className="font-bold">{t(`spend.${id}`)}</p>
+                <span>{formatMoney(categoryNet(state, id, now, conceal), state.settings.currency)}</span>
+              </div>
+              <ul className="mt-1 grid gap-1">
+                {visibleLedger(state, id, conceal).map((entry) => (
+                  <li key={entry.id} className="flex items-center gap-2 text-sm">
+                    <span className="flex-1">
+                      {entry.entryType === "REFUND" ? t("money.refund") : t("money.expense")} · {formatMoney(entry.netAmount, state.settings.currency)}
+                      {entry.hiddenFromHousehold ? ` · ${t("money.hidden")}` : ""}
+                    </span>
+                    {household && !asMember && HIDEABLE_SPEND.includes(id) ? (
+                      <button type="button" className="font-bold text-primary" onClick={() => update((current) => toggleLedgerHidden(current, entry.id))}>
+                        {entry.hiddenFromHousehold ? t("money.unhide") : t("money.hide")}
+                      </button>
+                    ) : null}
+                    <button type="button" className="font-bold text-muted" onClick={() => update((current) => removeLedgerEntry(current, entry.id))}>
+                      {t("money.undo")}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ul>
+        <p className="mt-2 text-sm text-muted">{t("money.hideNote")}</p>
+      </section>
+      <section className="rounded-card bg-accent-soft p-4">
+        <h2 className="font-display text-2xl">{t("ins.inflation")}</h2>
+        {isProActive(state.settings) ? (
+          <p className="mt-1 font-bold">
+            {inflation
+              ? t("ins.vsPrev", { pct: `${inflation.pct >= 0 ? "+" : ""}${(inflation.pct * 100).toFixed(1)}%`, count: inflation.sample })
+              : t("ins.notEnough")}
+          </p>
+        ) : (
+          <>
+            <p className="mt-1 text-sm">{t("ins.locked")}</p>
+            <button type="button" className="mt-3 h-11 rounded-full bg-ink px-4 font-bold text-paper" onClick={() => open({ id: "pro" })}>
+              {t("ins.previewPro")}
+            </button>
+          </>
+        )}
+      </section>
+    </main>
+  );
+}
