@@ -3,7 +3,7 @@ import type { Unit } from "./types";
 
 export const CATALOG_LANGS = ["en", "uk", "ru", "de", "pl", "fr", "es", "it", "cs", "nl"] as const;
 export type CatalogLang = (typeof CATALOG_LANGS)[number];
-export const QUICK_GROUPS = ["produce", "dairy", "bakery", "meat", "pantry", "drinks", "frozen", "snacks", "home", "care", "family"] as const;
+export const QUICK_GROUPS = ["produce", "dairy", "meat", "fish", "bakery", "pantry", "canned", "snacks", "frozen", "drinks", "diet", "home", "paper", "electronics", "housewares", "care", "pharmacy", "family", "pets", "clothing"] as const;
 export type QuickGroup = (typeof QUICK_GROUPS)[number];
 
 export type QuickItem = {
@@ -85,16 +85,16 @@ turkey|meat|meat|kg|-|Turkey|Індичка|Индейка|Pute|Indyk|Dinde|Pavo
 sausage|meat|meat|kg|-|Sausage|Ковбаса|Колбаса|Wurst|Kiełbasa|Saucisse|Salchicha|Salsiccia|Klobása|Worst
 bacon|meat|meat|kg|-|Bacon|Бекон|Бекон|Speck|Boczek|Bacon|Beicon|Pancetta|Slanina|Spek
 ham|meat|meat|kg|-|Ham|Шинка|Ветчина|Schinken|Szynka|Jambon|Jamón|Prosciutto cotto|Šunka|Ham
-whitefish|meat|meat|kg|-|White fish|Біла риба|Белая рыба|Weißfisch|Biała ryba|Poisson blanc|Pescado blanco|Pesce bianco|Bílá ryba|Witvis
-salmon|meat|meat|kg|-|Salmon|Лосось|Лосось|Lachs|Łosoś|Saumon|Salmón|Salmone|Losos|Zalm
-shrimp|meat|meat|kg|-|Shrimp|Креветки|Креветки|Garnelen|Krewetki|Crevettes|Gambas|Gamberi|Krevety|Garnalen
+whitefish|fish|fish|kg|-|White fish|Біла риба|Белая рыба|Weißfisch|Biała ryba|Poisson blanc|Pescado blanco|Pesce bianco|Bílá ryba|Witvis
+salmon|fish|fish|kg|-|Salmon|Лосось|Лосось|Lachs|Łosoś|Saumon|Salmón|Salmone|Losos|Zalm
+shrimp|fish|fish|kg|-|Shrimp|Креветки|Креветки|Garnelen|Krewetki|Crevettes|Gambas|Gamberi|Krevety|Garnalen
 liver|meat|meat|kg|-|Liver|Печінка|Печень|Leber|Wątroba|Foie|Hígado|Fegato|Játra|Lever
 steak|meat|meat|kg|-|Steak|Стейк|Стейк|Steak|Stek|Steak|Filete|Bistecca|Steak|Biefstuk
 lamb|meat|meat|kg|-|Lamb|Баранина|Баранина|Lamm|Jagnięcina|Agneau|Cordero|Agnello|Jehněčí|Lamsvlees
-cod|meat|meat|kg|-|Cod|Тріска|Треска|Kabeljau|Dorsz|Cabillaud|Bacalao|Merluzzo|Treska|Kabeljauw
+cod|fish|fish|kg|-|Cod|Тріска|Треска|Kabeljau|Dorsz|Cabillaud|Bacalao|Merluzzo|Treska|Kabeljauw
 duck|meat|meat|kg|-|Duck|Качка|Утка|Ente|Kaczka|Canard|Pato|Anatra|Kachna|Eend
 meatball|meat|meat|kg|-|Meatballs|Тефтелі|Тефтели|Frikadellen|Klopsiki|Boulettes|Albóndigas|Polpette|Karbanátky|Gehaktballen
-tuna|meat|meat|kg|-|Tuna|Тунець|Тунец|Thunfisch|Tuńczyk|Thon|Atún|Tonno|Tuňák|Tonijn
+tuna|fish|fish|kg|-|Tuna|Тунець|Тунец|Thunfisch|Tuńczyk|Thon|Atún|Tonno|Tuňák|Tonijn
 rice|pantry|pantry|kg|-|Rice|Рис|Рис|Reis|Ryż|Riz|Arroz|Riso|Rýže|Rijst
 buckwheat|pantry|pantry|kg|-|Buckwheat|Гречка|Гречка|Buchweizen|Kasza gryczana|Sarrasin|Trigo sarraceno|Grano saraceno|Pohanka|Boekweit
 pasta|pantry|pantry|pcs|pasta|Pasta|Макарони|Макароны|Nudeln|Makaron|Pâtes|Pasta|Pasta|Těstoviny|Pasta
@@ -105,12 +105,12 @@ oil|pantry|pantry|l|-|Cooking oil|Олія|Масло растительное|S
 oats|pantry|pantry|kg|-|Oats|Вівсянка|Овсянка|Haferflocken|Płatki owsiane|Flocons d’avoine|Avena|Avena|Ovesné vločky|Havermout
 beans|pantry|pantry|kg|-|Beans|Квасоля|Фасоль|Bohnen|Fasola|Haricots|Alubias|Fagioli|Fazole|Bonen
 lentils|pantry|pantry|kg|-|Lentils|Сочевиця|Чечевица|Linsen|Soczewica|Lentilles|Lentejas|Lenticchie|Čočka|Linzen
-tomatopaste|pantry|pantry|pcs|-|Tomato paste|Томатна паста|Томатная паста|Tomatenmark|Koncentrat pomidorowy|Concentré de tomate|Tomate frito|Concentrato di pomodoro|Rajský protlak|Tomatenpuree
-corn|pantry|pantry|pcs|-|Canned corn|Кукурудза|Кукуруза|Mais|Kukurydza|Maïs|Maíz|Mais|Kukuřice|Mais
-peas|pantry|pantry|pcs|-|Canned peas|Горошок|Горошек|Erbsen|Groszek|Petits pois|Guisantes|Piselli|Hrášek|Erwten
+tomatopaste|canned|canned|pcs|-|Tomato paste|Томатна паста|Томатная паста|Tomatenmark|Koncentrat pomidorowy|Concentré de tomate|Tomate frito|Concentrato di pomodoro|Rajský protlak|Tomatenpuree
+corn|canned|canned|pcs|-|Canned corn|Кукурудза|Кукуруза|Mais|Kukurydza|Maïs|Maíz|Mais|Kukuřice|Mais
+peas|canned|canned|pcs|-|Canned peas|Горошок|Горошек|Erbsen|Groszek|Petits pois|Guisantes|Piselli|Hrášek|Erwten
 vinegar|pantry|pantry|l|-|Vinegar|Оцет|Уксус|Essig|Ocet|Vinaigre|Vinagre|Aceto|Ocet|Azijn
-tea|pantry|pantry|pcs|-|Tea|Чай|Чай|Tee|Herbata|Thé|Té|Tè|Čaj|Thee
-coffee|pantry|pantry|pcs|coffee|Coffee|Кава|Кофе|Kaffee|Kawa|Café|Café|Caffè|Káva|Koffie
+tea|drinks|drinks|pcs|-|Tea|Чай|Чай|Tee|Herbata|Thé|Té|Tè|Čaj|Thee
+coffee|drinks|drinks|pcs|coffee|Coffee|Кава|Кофе|Kaffee|Kawa|Café|Café|Caffè|Káva|Koffie
 cereal|pantry|pantry|pcs|cereal|Cereal|Пластівці|Хлопья|Müsli|Płatki|Céréales|Cereales|Cereali|Cereálie|Ontbijtgranen
 honey|pantry|pantry|pcs|-|Honey|Мед|Мёд|Honig|Miód|Miel|Miel|Miele|Med|Honing
 noodles|pantry|pantry|pcs|-|Noodles|Локшина|Лапша|Bandnudeln|Kluski|Nouilles|Fideos|Tagliatelle|Nudle|Noedels
@@ -174,20 +174,20 @@ energybar|snacks|snacks|pcs|-|Energy bar|Енергетичний батончи
 detergent|home|home|pcs|detergent|Laundry detergent|Пральний порошок|Стиральный порошок|Waschmittel|Proszek do prania|Lessive|Detergente|Detersivo|Prací prášek|Wasmiddel
 dishsoap|home|home|pcs|-|Dish soap|Засіб для посуду|Средство для посуды|Spülmittel|Płyn do naczyń|Liquide vaisselle|Lavavajillas|Detersivo piatti|Prostředek na nádobí|Afwasmiddel
 sponge|home|home|pcs|-|Sponge|Губка|Губка|Schwamm|Gąbka|Éponge|Esponja|Spugna|Houba|Spons
-bags|home|home|pcs|-|Trash bags|Пакети для сміття|Пакеты для мусора|Müllbeutel|Worki na śmieci|Sacs poubelle|Bolsas de basura|Sacchi della spazzatura|Pytle na odpad|Vuilniszakken
-papertowel|home|home|pcs|-|Paper towels|Паперові рушники|Бумажные полотенца|Küchenrolle|Ręczniki papierowe|Essuie-tout|Papel de cocina|Carta casa|Papírové utěrky|Keukenpapier
-toiletpaper|home|home|pcs|-|Toilet paper|Туалетний папір|Туалетная бумага|Toilettenpapier|Papier toaletowy|Papier toilette|Papel higiénico|Carta igienica|Toaletní papír|Toiletpapier
-foil|home|home|pcs|-|Foil|Фольга|Фольга|Alufolie|Folia aluminiowa|Papier alu|Papel de aluminio|Alluminio|Alobal|Alufolie
-film|home|home|pcs|-|Cling film|Харчова плівка|Пищевая плёнка|Frischhaltefolie|Folia spożywcza|Film alimentaire|Film transparente|Pellicola|Potravinová fólie|Vershoudfolie
+bags|paper|paper|pcs|-|Trash bags|Пакети для сміття|Пакеты для мусора|Müllbeutel|Worki na śmieci|Sacs poubelle|Bolsas de basura|Sacchi della spazzatura|Pytle na odpad|Vuilniszakken
+papertowel|paper|paper|pcs|-|Paper towels|Паперові рушники|Бумажные полотенца|Küchenrolle|Ręczniki papierowe|Essuie-tout|Papel de cocina|Carta casa|Papírové utěrky|Keukenpapier
+toiletpaper|paper|paper|pcs|-|Toilet paper|Туалетний папір|Туалетная бумага|Toilettenpapier|Papier toaletowy|Papier toilette|Papel higiénico|Carta igienica|Toaletní papír|Toiletpapier
+foil|paper|paper|pcs|-|Foil|Фольга|Фольга|Alufolie|Folia aluminiowa|Papier alu|Papel de aluminio|Alluminio|Alobal|Alufolie
+film|paper|paper|pcs|-|Cling film|Харчова плівка|Пищевая плёнка|Frischhaltefolie|Folia spożywcza|Film alimentaire|Film transparente|Pellicola|Potravinová fólie|Vershoudfolie
 laundrysoap|home|home|pcs|-|Laundry soap|Господарське мило|Хозяйственное мыло|Kernseife|Mydło do prania|Savon de Marseille|Jabón de lavar|Sapone da bucato|Jádrové mýdlo|Vlekzeep
 bleach|home|home|pcs|-|Bleach|Відбілювач|Отбеливатель|Bleichmittel|Wybielacz|Eau de Javel|Lejía|Candeggina|Bělidlo|Bleek
 glasscleaner|home|home|pcs|-|Glass cleaner|Засіб для скла|Средство для стекла|Glasreiniger|Płyn do szyb|Nettoyant vitres|Limpiacristales|Detergente vetri|Čistič skla|Glasreiniger
 floorcleaner|home|home|pcs|-|Floor cleaner|Засіб для підлоги|Средство для пола|Bodenreiniger|Płyn do podłóg|Nettoyant sol|Limpiasuelos|Detergente pavimenti|Čistič podlah|Vloerreiniger
 tabs|home|home|pcs|-|Dishwasher tablets|Таблетки для посудомийки|Таблетки для посудомойки|Spültabs|Tabletki do zmywarki|Tablettes lave-vaisselle|Pastillas lavavajillas|Pastiglie lavastoviglie|Tablety do myčky|Vaatwastabletten
-battery|home|home|pcs|-|Batteries|Батарейки|Батарейки|Batterien|Baterie|Piles|Pilas|Batterie|Baterie|Batterijen
-bulb|home|home|pcs|-|Light bulb|Лампочка|Лампочка|Glühbirne|Żarówka|Ampoule|Bombilla|Lampadina|Žárovka|Gloeilamp
+battery|electronics|electronics|pcs|-|Batteries|Батарейки|Батарейки|Batterien|Baterie|Piles|Pilas|Batterie|Baterie|Batterijen
+bulb|electronics|electronics|pcs|-|Light bulb|Лампочка|Лампочка|Glühbirne|Żarówka|Ampoule|Bombilla|Lampadina|Žárovka|Gloeilamp
 matches|home|home|pcs|-|Matches|Сірники|Спички|Streichhölzer|Zapałki|Allumettes|Cerillas|Fiammiferi|Zápalky|Lucifers
-napkins|home|home|pcs|-|Napkins|Серветки|Салфетки|Servietten|Serwetki|Serviettes|Servilletas|Tovaglioli|Ubrousky|Servetten
+napkins|paper|paper|pcs|-|Napkins|Серветки|Салфетки|Servietten|Serwetki|Serviettes|Servilletas|Tovaglioli|Ubrousky|Servetten
 freshener|home|home|pcs|-|Air freshener|Освіжувач повітря|Освежитель воздуха|Lufterfrischer|Odświeżacz powietrza|Désodorisant|Ambientador|Deodorante|Osvěžovač vzduchu|Luchtverfrisser
 gloves|home|home|pcs|-|Rubber gloves|Гумові рукавички|Резиновые перчатки|Gummihandschuhe|Rękawice gumowe|Gants|Guantes|Guanti|Gumové rukavice|Rubberen handschoenen
 soap|care|care|pcs|soap|Soap|Мило|Мыло|Seife|Mydło|Savon|Jabón|Sapone|Mýdlo|Zeep
@@ -198,7 +198,7 @@ deodorant|care|care|pcs|-|Deodorant|Дезодорант|Дезодорант|De
 showergel|care|care|pcs|-|Shower gel|Гель для душу|Гель для душа|Duschgel|Żel pod prysznic|Gel douche|Gel de ducha|Bagnoschiuma|Sprchový gel|Douchegel
 razor|care|care|pcs|-|Razor|Бритва|Бритва|Rasierer|Maszynka|Rasoir|Cuchilla|Rasoio|Holítko|Scheermes
 cotton|care|care|pcs|-|Cotton pads|Ватні диски|Ватные диски|Wattepads|Płatki kosmetyczne|Cotons|Discos de algodón|Dischetti|Vatové tampony|Wattenpads
-tissue|care|care|pcs|-|Tissues|Серветки паперові|Бумажные платочки|Taschentücher|Chusteczki|Mouchoirs|Pañuelos|Fazzoletti|Kapesníky|Zakdoekjes
+tissue|paper|paper|pcs|-|Tissues|Серветки паперові|Бумажные платочки|Taschentücher|Chusteczki|Mouchoirs|Pañuelos|Fazzoletti|Kapesníky|Zakdoekjes
 handcream|care|care|pcs|-|Hand cream|Крем для рук|Крем для рук|Handcreme|Krem do rąk|Crème mains|Crema de manos|Crema mani|Krém na ruce|Handcrème
 sunscreen|care|care|pcs|-|Sunscreen|Сонцезахисний крем|Солнцезащитный крем|Sonnencreme|Krem z filtrem|Crème solaire|Protector solar|Crema solare|Opalovací krém|Zonnebrand
 pads|care|care|pcs|-|Sanitary pads|Прокладки|Прокладки|Binden|Podpaski|Serviettes|Compresas|Assorbenti|Vložky|Maandverband
@@ -210,24 +210,33 @@ wipes|care|care|pcs|-|Wet wipes|Вологі серветки|Влажные с�
 conditioner|care|care|pcs|-|Conditioner|Кондиціонер для волосся|Бальзам для волос|Spülung|Odżywka|Après-shampooing|Acondicionador|Balsamo|Kondicionér|Conditioner
 facewash|care|care|pcs|-|Face wash|Засіб для вмивання|Средство для умывания|Gesichtsreiniger|Żel do mycia twarzy|Nettoyant visage|Limpiador facial|Detergente viso|Čisticí gel|Gezichtsreiniger
 diaper|family|care|pcs|-|Diapers|Підгузки|Подгузники|Windeln|Pieluchy|Couches|Pañales|Pannolini|Pleny|Luiers
-babyfood|family|care|pcs|-|Baby food|Дитяче харчування|Детское питание|Babynahrung|Jedzenie dla niemowląt|Petits pots|Potitos|Omogeneizzati|Dětská výživa|Babyvoeding
-formula|family|care|pcs|-|Baby formula|Суміш для немовлят|Детская смесь|Säuglingsmilch|Mleko modyfikowane|Lait infantile|Leche infantil|Latte in polvere|Kojenecké mléko|Flesvoeding
+babyfood|diet|diet|pcs|-|Baby food|Дитяче харчування|Детское питание|Babynahrung|Jedzenie dla niemowląt|Petits pots|Potitos|Omogeneizzati|Dětská výživa|Babyvoeding
+formula|diet|diet|pcs|-|Baby formula|Суміш для немовлят|Детская смесь|Säuglingsmilch|Mleko modyfikowane|Lait infantile|Leche infantil|Latte in polvere|Kojenecké mléko|Flesvoeding
 babywipe|family|care|pcs|-|Baby wipes|Дитячі серветки|Детские салфетки|Babytücher|Chusteczki dla dzieci|Lingettes bébé|Toallitas bebé|Salviette baby|Dětské ubrousky|Baby doekjes
-dogfood|family|pet|kg|-|Dog food|Корм для собак|Корм для собак|Hundefutter|Karma dla psa|Croquettes chien|Pienso perro|Cibo per cani|Krmivo pro psy|Hondenvoer
-litter|family|pet|pcs|-|Cat litter|Наповнювач|Наполнитель|Katzenstreu|Żwirek|Litière|Arena para gatos|Lettiera|Kočkolit|Kattenbakvulling
-dogtreat|family|pet|pcs|-|Dog treats|Ласощі для собак|Лакомства для собак|Hundesnacks|Przysmaki dla psa|Friandises chien|Snacks perro|Snack per cani|Pamlsky pro psy|Hondensnacks
+dogfood|pets|pet|kg|-|Dog food|Корм для собак|Корм для собак|Hundefutter|Karma dla psa|Croquettes chien|Pienso perro|Cibo per cani|Krmivo pro psy|Hondenvoer
+litter|pets|pet|pcs|-|Cat litter|Наповнювач|Наполнитель|Katzenstreu|Żwirek|Litière|Arena para gatos|Lettiera|Kočkolit|Kattenbakvulling
+dogtreat|pets|pet|pcs|-|Dog treats|Ласощі для собак|Лакомства для собак|Hundesnacks|Przysmaki dla psa|Friandises chien|Snacks perro|Snack per cani|Pamlsky pro psy|Hondensnacks
 babyshampoo|family|care|pcs|-|Baby shampoo|Дитячий шампунь|Детский шампунь|Babyshampoo|Szampon dla dzieci|Shampooing bébé|Champú bebé|Shampoo baby|Dětský šampon|Babyshampoo
 pacifier|family|care|pcs|-|Pacifier|Пустушка|Соска|Schnuller|Smoczek|Tétine|Chupete|Ciuccio|Dudlík|Fopspeen
-babycereal|family|care|pcs|-|Baby cereal|Дитяча каша|Детская каша|Babybrei|Kaszka|Céréales bébé|Papilla|Pappa|Dětská kaše|Babypap
-catfood|family|pet|pcs|-|Cat food|Корм для котів|Корм для кошек|Katzenfutter|Karma dla kota|Croquettes chat|Pienso gato|Cibo per gatti|Krmivo pro kočky|Kattenvoer
-petshampoo|family|pet|pcs|-|Pet shampoo|Шампунь для тварин|Шампунь для животных|Tiershampoo|Szampon dla zwierząt|Shampooing animal|Champú mascotas|Shampoo animali|Šampon pro zvířata|Dierenshampoo
-leash|family|pet|pcs|-|Leash|Повідець|Поводок|Leine|Smycz|Laisse|Correa|Guinzaglio|Vodítko|Riem
-birdfood|family|pet|pcs|-|Bird food|Корм для птахів|Корм для птиц|Vogelfutter|Karma dla ptaków|Graines oiseaux|Comida pájaros|Cibo per uccelli|Krmivo pro ptáky|Vogelvoer
-fishfood|family|pet|pcs|-|Fish food|Корм для риб|Корм для рыб|Fischfutter|Pokarm dla ryb|Nourriture poissons|Comida peces|Mangime pesci|Krmivo pro ryby|Visvoer
+babycereal|diet|diet|pcs|-|Baby cereal|Дитяча каша|Детская каша|Babybrei|Kaszka|Céréales bébé|Papilla|Pappa|Dětská kaše|Babypap
+catfood|pets|pet|pcs|-|Cat food|Корм для котів|Корм для кошек|Katzenfutter|Karma dla kota|Croquettes chat|Pienso gato|Cibo per gatti|Krmivo pro kočky|Kattenvoer
+petshampoo|pets|pet|pcs|-|Pet shampoo|Шампунь для тварин|Шампунь для животных|Tiershampoo|Szampon dla zwierząt|Shampooing animal|Champú mascotas|Shampoo animali|Šampon pro zvířata|Dierenshampoo
+leash|pets|pet|pcs|-|Leash|Повідець|Поводок|Leine|Smycz|Laisse|Correa|Guinzaglio|Vodítko|Riem
+birdfood|pets|pet|pcs|-|Bird food|Корм для птахів|Корм для птиц|Vogelfutter|Karma dla ptaków|Graines oiseaux|Comida pájaros|Cibo per uccelli|Krmivo pro ptáky|Vogelvoer
+fishfood|pets|pet|pcs|-|Fish food|Корм для риб|Корм для рыб|Fischfutter|Pokarm dla ryb|Nourriture poissons|Comida peces|Mangime pesci|Krmivo pro ryby|Visvoer
 babycream|family|care|pcs|-|Baby cream|Дитячий крем|Детский крем|Babycreme|Krem dla dzieci|Crème bébé|Crema bebé|Crema baby|Dětský krém|Babycrème
 bottle|family|care|pcs|-|Baby bottle|Пляшечка|Бутылочка|Babyflasche|Butelka|Biberon|Biberón|Biberon|Kojenecká lahev|Babyfles
-cattreat|family|pet|pcs|-|Cat treats|Ласощі для котів|Лакомства для кошек|Katzensnacks|Przysmaki dla kota|Friandises chat|Snacks gato|Snack per gatti|Pamlsky pro kočky|Kattensnacks
-puppyfood|family|pet|kg|-|Puppy food|Корм для цуценят|Корм для щенков|Welpenfutter|Karma dla szczeniąt|Croquettes chiot|Pienso cachorro|Cibo per cuccioli|Krmivo pro štěňata|Puppyvoer
+cattreat|pets|pet|pcs|-|Cat treats|Ласощі для котів|Лакомства для кошек|Katzensnacks|Przysmaki dla kota|Friandises chat|Snacks gato|Snack per gatti|Pamlsky pro kočky|Kattensnacks
+puppyfood|pets|pet|kg|-|Puppy food|Корм для цуценят|Корм для щенков|Welpenfutter|Karma dla szczeniąt|Croquettes chiot|Pienso cachorro|Cibo per cuccioli|Krmivo pro štěňata|Puppyvoer
+pickles|canned|canned|pcs|-|Pickles|Огірки консервовані|Огурцы консервированные|Gurken|Ogórki konserwowe|Cornichons|Pepinillos|Cetriolini|Okurky sterilované|Augurken
+jam|canned|canned|pcs|-|Jam|Джем|Джем|Marmelade|Dżem|Confiture|Mermelada|Marmellata|Džem|Jam
+ricecakes|diet|diet|pcs|-|Rice cakes|Рисові хлібці|Рисовые хлебцы|Reiswaffeln|Wafle ryżowe|Galettes de riz|Tortitas de arroz|Gallette di riso|Rýžové chlebíčky|Rijstwafels
+plate|housewares|housewares|pcs|-|Plate|Тарілка|Тарелка|Teller|Talerz|Assiette|Plato|Piatto|Talíř|Bord
+pot|housewares|housewares|pcs|-|Saucepan|Каструля|Кастрюля|Topf|Garnek|Casserole|Cazo|Pentola|Hrnec|Pan
+vitamins|pharmacy|pharmacy|pcs|-|Vitamins|Вітаміни|Витамины|Vitamine|Witaminy|Vitamines|Vitaminas|Vitamine|Vitamíny|Vitaminen
+plaster|pharmacy|pharmacy|pcs|-|Plasters|Пластир|Пластырь|Pflaster|Plastry|Pansements|Tiritas|Cerotti|Náplasti|Pleisters
+socks|clothing|clothing|pcs|-|Socks|Шкарпетки|Носки|Socken|Skarpety|Chaussettes|Calcetines|Calzini|Ponožky|Sokken
+tshirt|clothing|clothing|pcs|-|T-shirt|Футболка|Футболка|T-Shirt|Koszulka|T-shirt|Camiseta|Maglietta|Tričko|T-shirt
 `.trim();
 
 function parse() {
@@ -274,7 +283,62 @@ export function matchQuickName(name: string) {
     if (normalizeName(item.id) === key) return item;
     if (labels && Object.values(labels).some((label) => normalizeName(label) === key)) return item;
   }
-  return undefined;
+  if (key.length < 3) return undefined;
+  let best: { item: QuickItem; score: number } | undefined;
+  for (const item of QUICK_ITEMS) {
+    const labels = NAMES.get(item.id);
+    if (!labels) continue;
+    for (const label of Object.values(labels)) {
+      const normalized = normalizeName(label);
+      if (normalized.length < 3) continue;
+      if (!key.includes(normalized) && !normalized.includes(key)) continue;
+      const score = Math.min(key.length, normalized.length);
+      if (!best || score > best.score) best = { item, score };
+    }
+  }
+  return best?.item;
+}
+
+const GROUP_HINTS: [QuickGroup, string[]][] = [
+  ["fish", ["fish", "риба", "рыба", "лосось", "лосос", "кревет", "тунец", "тунець", "fisch", "poisson", "pescado", "pesce", "vis"]],
+  ["meat", ["meat", "м'ясо", "мясо", "курица", "курка", "фарш", "ковбас", "колбас", "fleisch", "viande", "carne", "vlees"]],
+  ["dairy", ["milk", "молоко", "йогурт", "яйц", "яйк", "сир", "сыр", "творог", "milch", "lait", "leche", "latte", "melk"]],
+  ["bakery", ["bread", "хліб", "хлеб", "булоч", "булк", "багет", "brot", "pain", "pan", "brood"]],
+  ["produce", ["apple", "яблук", "яблок", "овоч", "фрукт", "картоп", "морков", "моркв", "помидор", "томат", "банан"]],
+  ["canned", ["canned", "консерв", "джем", "варенн", "pickle"]],
+  ["frozen", ["frozen", "заморож", "морожен", "пельмен", "піца", "пицца", "tiefkühl", "surgel"]],
+  ["snacks", ["chocolate", "шоколад", "чипс", "чіпс", "печен", "цукер", "конфет", "snack"]],
+  ["drinks", ["water", "вода", "сік", "сок", "кава", "кофе", "чай", "tea", "coffee", "cola", "пиво", "вино"]],
+  ["diet", ["diet", "дієт", "диет", "без глютен", "gluten", "дитяче харч", "детское питан"]],
+  ["paper", ["paper", "папір", "бумаг", "сервет", "салфет", "фольг", "плівк", "пленк"]],
+  ["electronics", ["battery", "батарей", "лампоч", "bulb", "заряд"]],
+  ["housewares", ["plate", "таріл", "тарел", "каструл", "посуд", "посуда"]],
+  ["pharmacy", ["vitamin", "вітамін", "витамин", "пластир", "пластыр", "аптек", "ліки", "лекар"]],
+  ["pets", ["dog", "cat", "собак", "кіш", "кош", "корм для", "наповнювач", "наполнитель"]],
+  ["family", ["diaper", "підгуз", "подгуз", "дитяч", "детск", "baby"]],
+  ["clothing", ["sock", "шкарпет", "носк", "футболк", "взутт", "обув", "shirt"]],
+  ["home", ["soap", "мило", "порошок", "прибиран", "уборк", "detergent"]],
+  ["care", ["shampoo", "шампун", "паста", "зубн", "дезодорант"]],
+];
+
+export function guessGroup(name: string): QuickGroup {
+  const key = normalizeName(name);
+  for (const [group, hints] of GROUP_HINTS) {
+    if (hints.some((hint) => key.includes(normalizeName(hint)))) return group;
+  }
+  return "pantry";
+}
+
+export function sectionOf(item: { catalogId?: string; categoryId?: string; customName?: string; productId?: string }, name = "") {
+  if (item.catalogId) {
+    const quick = byId.get(item.catalogId);
+    if (quick) return quick.group;
+  }
+  const matched = matchQuickName(name);
+  if (matched) return matched.group;
+  if (item.categoryId && (QUICK_GROUPS as readonly string[]).includes(item.categoryId)) return item.categoryId as QuickGroup;
+  if (name.trim()) return guessGroup(name);
+  return "pantry";
 }
 
 const PRODUCT_CATEGORY = new Map<string, string>();

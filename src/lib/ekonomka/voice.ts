@@ -16,6 +16,7 @@ const CATEGORY_WORDS: Record<SpendId, string[]> = {
   beauty: ["beauty", "salon", "красот", "красі", "kosmetik", "uroda", "beauté", "belleza", "bellezza", "krása", "schoonheid"],
   pets: ["pet", "dog", "cat", "улюблен", "питом", "tier", "zwierzę", "animal", "mascota", "animali", "mazlí", "huisdier"],
   health: ["health", "pharmacy", "doctor", "аптек", "здоров", "аптека", "gesundheit", "zdrowie", "santé", "salud", "salute", "zdraví", "apotheek"],
+  clothing: ["clothing", "clothes", "shoes", "одяг", "одежд", "обув", "взутт", "kleidung", "schuhe", "ubrani", "but", "vêtement", "chaussure", "ropa", "zapato", "abbigliamento", "scarpe", "oblečení", "obuv", "kleding", "schoen"],
   personal: ["personal", "особист", "личн", "persönlich", "osobist", "personnel", "personal", "personale", "osobní", "persoonlijk"],
   gifts: ["gift", "present", "birthday", "подарун", "подар", "geschenk", "prezent", "cadeau", "regalo", "dárek", "cadeau"],
 };

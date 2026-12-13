@@ -1,13 +1,12 @@
 import { useMemo, useState } from "react";
 import { Plus } from "lucide-react";
 import { toast } from "sonner";
-import { CURRENCIES, LANGUAGES, REGIONS, defaultBudget, regionById, storesFor } from "@/lib/ekonomka/catalog";
+import { CURRENCIES, LANGUAGES, REGIONS, defaultBudget, placeFor, regionById, storesFor } from "@/lib/ekonomka/catalog";
 import { useCart } from "@/lib/ekonomka/context";
-import { addStore, applySetup } from "@/lib/ekonomka/mutate";
+import { acceptPrivacy, addStore, applySetup, rememberPlace } from "@/lib/ekonomka/mutate";
 import { buildSeed } from "@/lib/ekonomka/seed";
 import type { CurrencyCode, RegionCode, StoreCategory, Tone } from "@/lib/ekonomka/types";
 import { setActiveLanguage, useT } from "@/lib/ekonomka/i18n";
-import { acceptPrivacy } from "@/lib/ekonomka/mutate";
 import { PrivacyModal } from "./privacy-policy";
 import { StoreMark, btnPrimary, btnSecondary, fieldClass } from "./ui";
 
@@ -72,7 +71,7 @@ export function Onboarding() {
     navigator.geolocation.getCurrentPosition(
       (position) => {
         const anchor = { lat: position.coords.latitude, lng: position.coords.longitude };
-        finish(anchor, t("onb.nearYou"));
+        finish(anchor, t("onb.nearYou"), position.coords.accuracy);
       },
       () => {
         toast(t("onb.toast.geoDenied"));
@@ -82,7 +81,7 @@ export function Onboarding() {
     );
   }
 
-  function finish(anchor: { lat: number; lng: number } | null, placeName: string) {
+  function finish(anchor: { lat: number; lng: number } | null, placeName: string, accuracy: number | null = null) {
     if (!agreed()) return;
     if (!picked.length && customs.length === 0) {
       toast(t("onb.toast.pickShop"));
@@ -106,6 +105,14 @@ export function Onboarding() {
       placeName,
       radiusKm: 10,
     };
+    const stamp = (next: ReturnType<typeof buildSeed>) => {
+      if (anchor && Number.isFinite(anchor.lat) && Number.isFinite(anchor.lng)) {
+        return rememberPlace(next, { lat: anchor.lat, lng: anchor.lng, accuracy, source: "gps", country: draft.country, placeName });
+      }
+      const place = placeFor(draft.country);
+      const remembered = rememberPlace(next, { lat: place.lat, lng: place.lng, accuracy: null, source: "region", country: draft.country, placeName: placeName || place.city });
+      return { ...remembered, settings: { ...remembered.settings, anchor: null, placeName: placeName || place.city } };
+    };
     if (state.settings.fresh) {
       let next = buildSeed({
         region: draft.region,
@@ -120,14 +127,14 @@ export function Onboarding() {
         fresh: false,
         radiusKm: 10,
       });
-      next = { ...next, settings: { ...next.settings, anchor, placeName } };
+      next = { ...next, settings: { ...next.settings, anchor, placeName, languageSet: true, regionSet: true, currencyChosen: true } };
       for (const custom of customs) next = addStore(next, custom);
-      replace(acceptPrivacy(next));
+      replace(acceptPrivacy(stamp(next)));
       return;
     }
     let next = applySetup(state, draft);
     for (const custom of customs) next = addStore(next, custom);
-    replace(acceptPrivacy(next));
+    replace(acceptPrivacy(stamp(next)));
   }
 
   return (
@@ -158,7 +165,7 @@ export function Onboarding() {
           <button type="button" className={btnPrimary} onClick={() => setStep("region")}>
             {t("common.continue")}
           </button>
-          <button type="button" className="h-11 font-bold text-primary" onClick={skip}>
+          <button type="button" className="tap w-fit" onClick={skip}>
             {t("onb.sample")}
           </button>
         </section>
@@ -173,7 +180,7 @@ export function Onboarding() {
               <p className="text-sm text-muted">{t(`regionBlurb.${item.id}`)}</p>
             </button>
           ))}
-          <button type="button" className="h-11 font-bold text-primary" onClick={skip}>
+          <button type="button" className="tap w-fit" onClick={skip}>
             {t("onb.sample")}
           </button>
         </section>
@@ -193,9 +200,10 @@ export function Onboarding() {
                 setPicked(storesFor(region, item.id).slice(0, 4).map((store) => store.id));
                 setStep("money");
               }}
-              className="h-12 rounded-2xl bg-card px-3 text-left font-bold"
+              className="flex min-h-12 h-auto items-center justify-between gap-3 rounded-2xl border border-primary bg-primary-soft px-3 py-2 text-left font-bold whitespace-normal"
             >
-              {t(`country.${item.id}`)}
+              <span className="min-w-0">{t(`country.${item.id}`)}</span>
+              <span className="shrink-0 text-sm">{item.currency}</span>
             </button>
           ))}
         </section>
@@ -213,7 +221,7 @@ export function Onboarding() {
                   setCurrency(item.id);
                   setBudget(String(defaultBudget(item.id)));
                 }}
-                className={`h-10 rounded-full px-3 text-sm font-bold ${currency === item.id ? "bg-primary text-paper" : "bg-card"}`}
+                className={`min-h-11 rounded-full border px-3 text-sm font-bold ${currency === item.id ? "border-primary bg-primary text-paper" : "border-primary bg-primary-soft text-ink"}`}
               >
                 {item.id}
               </button>
@@ -226,7 +234,7 @@ export function Onboarding() {
           <p className="text-sm font-bold">{t("onb.periodDay", { day: startDay })}</p>
           <div className="grid grid-cols-7 gap-1">
             {Array.from({ length: 31 }, (_, index) => index + 1).map((day) => (
-              <button key={day} type="button" onClick={() => setStartDay(day)} className={`h-10 rounded-xl text-sm font-bold ${startDay === day ? "bg-ink text-paper" : "bg-card"}`}>
+              <button key={day} type="button" onClick={() => setStartDay(day)} className={`h-11 rounded-xl border text-sm font-bold ${startDay === day ? "border-primary bg-primary text-paper" : "border-primary bg-primary-soft text-ink"}`}>
                 {day}
               </button>
             ))}
@@ -308,7 +316,7 @@ export function Onboarding() {
           />
           <span>
             {t("privacy.consent")}{" "}
-            <button type="button" className="font-bold text-primary" onClick={() => setPolicyOpen(true)}>
+            <button type="button" className="tap mx-1" onClick={() => setPolicyOpen(true)}>
               {t("privacy.open")}
             </button>
           </span>

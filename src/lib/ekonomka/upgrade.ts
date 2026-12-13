@@ -1,6 +1,6 @@
-import { CATEGORY_SEEDS } from "./catalog";
-import { periodContaining } from "./money";
-import { SPEND_IDS, type AppState, type Category, type CurrencyCode, type Settings, type SpendId } from "./types";
+import { CATEGORY_SEEDS, cityLabel } from "./catalog";
+import { levToEuro, periodContaining } from "./money";
+import { SPEND_IDS, type AppState, type Category, type CurrencyCode, type LastFix, type Settings, type SpendId } from "./types";
 
 export const DEFAULT_RADIUS_METERS = 10_000;
 export const PRIVACY_VERSION = "2026.1";
@@ -16,7 +16,39 @@ const PLAN_AMOUNTS: Record<CurrencyCode, { month: number; year: number }> = {
   PLN: { month: 19.99, year: 159 },
   GBP: { month: 3.99, year: 32.99 },
   CZK: { month: 119, year: 949 },
+  SEK: { month: 55, year: 449 },
+  DKK: { month: 39, year: 319 },
+  NOK: { month: 55, year: 449 },
+  HUF: { month: 1990, year: 15900 },
+  RON: { month: 25, year: 199 },
+  BGN: { month: 9.99, year: 79 },
+  CHF: { month: 4.99, year: 39 },
+  RSD: { month: 590, year: 4690 },
+  ISK: { month: 790, year: 6290 },
+  BAM: { month: 9.99, year: 79 },
+  ALL: { month: 500, year: 3990 },
+  MKD: { month: 290, year: 2290 },
+  MDL: { month: 99, year: 790 },
 };
+
+function readFix(value: unknown, country: string): LastFix | null {
+  if (!value || typeof value !== "object") return null;
+  const fix = value as Partial<LastFix>;
+  const lat = Number(fix.lat);
+  const lng = Number(fix.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  const accuracy = Number(fix.accuracy);
+  const at = typeof fix.at === "string" && Number.isFinite(Date.parse(fix.at)) ? fix.at : new Date(0).toISOString();
+  return {
+    lat,
+    lng,
+    accuracy: Number.isFinite(accuracy) && accuracy >= 0 ? Math.round(accuracy) : null,
+    source: fix.source === "gps" || fix.source === "manual" || fix.source === "region" ? fix.source : "manual",
+    country: typeof fix.country === "string" && fix.country ? fix.country : country,
+    placeName: typeof fix.placeName === "string" && fix.placeName.trim() ? fix.placeName.trim() : undefined,
+    at,
+  };
+}
 
 function spendVisible(partial?: Partial<Record<SpendId, boolean>>): Record<SpendId, boolean> {
   const next = {} as Record<SpendId, boolean>;
@@ -47,8 +79,53 @@ function withoutSampleLedger(input: AppState): AppState {
   return { ...input, receipts, list, settings };
 }
 
+function adoptEuro(input: AppState): AppState {
+  const householdLev = input.settings.currency === "BGN";
+  const money = (value: number) => (householdLev ? levToEuro(value) : value);
+  let changed = householdLev;
+  const receipts = (input.receipts ?? []).map((receipt) => {
+    if (receipt.currency !== "BGN" && receipt.baseCurrency !== "BGN") return receipt;
+    changed = true;
+    const items = receipt.items.map((item) => ({
+      ...item,
+      paidUnit: levToEuro(item.paidUnit),
+      regularUnit: item.regularUnit == null ? null : levToEuro(item.regularUnit),
+      saved: levToEuro(item.saved),
+    }));
+    return {
+      ...receipt,
+      items,
+      taxAmount: levToEuro(receipt.taxAmount),
+      currency: receipt.currency === "BGN" ? "EUR" as const : receipt.currency,
+      baseCurrency: receipt.baseCurrency === "BGN" || householdLev ? "EUR" as const : receipt.baseCurrency,
+      exchangeRateToBase: 1,
+    };
+  });
+  const bankCards = (input.bankCards ?? []).map((card) => {
+    if (card.currency !== "BGN") return card;
+    changed = true;
+    return { ...card, currency: "EUR" as const };
+  });
+  if (!changed) return input;
+  return {
+    ...input,
+    receipts,
+    bankCards,
+    list: householdLev ? (input.list ?? []).map((item) => ({ ...item, paidUnit: levToEuro(item.paidUnit), regularUnit: item.regularUnit == null ? null : levToEuro(item.regularUnit) })) : input.list,
+    ledger: householdLev ? (input.ledger ?? []).map((entry) => ({ ...entry, netAmount: levToEuro(entry.netAmount), taxReservedAmount: levToEuro(entry.taxReservedAmount), allocations: (entry.allocations ?? []).map((row) => ({ ...row, amount: levToEuro(row.amount) })) })) : input.ledger,
+    settings: {
+      ...input.settings,
+      currency: householdLev ? "EUR" : input.settings.currency,
+      monthlyBudget: money(input.settings.monthlyBudget),
+      rolloverIn: money(input.settings.rolloverIn),
+      rolloverOffer: money(input.settings.rolloverOffer),
+      closedNetSavingsAmount: money(input.settings.closedNetSavingsAmount),
+    },
+  };
+}
+
 export function upgradeState(input: AppState): AppState {
-  const cleaned = withoutSampleLedger(input);
+  const cleaned = withoutSampleLedger(adoptEuro(input));
   const settings = cleaned.settings;
   const legacyKm = Number(settings.searchRadiusKm);
   const radiusMeters =
@@ -58,6 +135,24 @@ export function upgradeState(input: AppState): AppState {
         ? DEFAULT_RADIUS_METERS
         : Math.round(legacyKm * 1000);
   const period = periodContaining(new Date(), settings.budgetStartDay || 1);
+  const country = typeof settings.country === "string" ? settings.country : "US";
+  let anchor = settings.anchor;
+  const anchorLat = Number(anchor?.lat);
+  const anchorLng = Number(anchor?.lng);
+  if (!Number.isFinite(anchorLat) || !Number.isFinite(anchorLng)) anchor = null;
+  let lastFix = readFix(settings.lastFix, country);
+  if (!lastFix && anchor) {
+    lastFix = { lat: anchor.lat, lng: anchor.lng, accuracy: null, source: "manual", country, at: new Date(0).toISOString() };
+  }
+  if (!anchor && lastFix && lastFix.country === country && lastFix.source !== "region") {
+    anchor = { lat: lastFix.lat, lng: lastFix.lng };
+  }
+  const placeName = lastFix && lastFix.country === country
+    ? cityLabel(country, lastFix.lat, lastFix.lng, lastFix.placeName || settings.placeName)
+    : settings.placeName;
+  if (lastFix && lastFix.country === country && placeName && placeName !== lastFix.placeName) {
+    lastFix = { ...lastFix, placeName };
+  }
   return {
     ...cleaned,
     ledger: Array.isArray(input.ledger) ? input.ledger : [],
@@ -71,6 +166,9 @@ export function upgradeState(input: AppState): AppState {
       radiusMeters,
       searchRadiusKm: radiusMeters / 1000,
       distanceUnit: settings.distanceUnit ?? "auto",
+      anchor,
+      lastFix,
+      placeName,
       budgetSpan: settings.budgetSpan === 3 || settings.budgetSpan === 6 || settings.budgetSpan === 12 || settings.budgetSpan === "custom" ? settings.budgetSpan : 1,
       budgetAnchor: typeof settings.budgetAnchor === "string" ? settings.budgetAnchor : null,
       budgetRangeEnd: typeof settings.budgetRangeEnd === "string" ? settings.budgetRangeEnd : null,
@@ -93,6 +191,9 @@ export function upgradeState(input: AppState): AppState {
       ocrScans: Number(settings.ocrScans) || 0,
       ocrPeriodKey: settings.ocrPeriodKey || "",
       testTier: settings.testTier === "pro" || settings.testTier === "free" || settings.testTier === "auto" ? settings.testTier : "auto",
+      languageSet: settings.languageSet === true ? true : undefined,
+      regionSet: settings.regionSet === true ? true : undefined,
+      currencyChosen: settings.currencyChosen === true ? true : settings.currencyChosen === false ? false : undefined,
     },
   };
 }

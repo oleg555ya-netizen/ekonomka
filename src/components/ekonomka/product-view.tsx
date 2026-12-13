@@ -72,7 +72,7 @@ export function ProductView({ productId }: { productId: string }) {
         {chart.length < 2 ? (
           <p className="mt-2 text-sm text-muted">{t("product.needMore")}</p>
         ) : !canUse(state, "priceHistory") ? (
-          <button type="button" className="mt-3 text-sm font-bold text-primary" onClick={() => open({ id: "pro" })}>
+          <button type="button" className="tap mt-3" onClick={() => open({ id: "pro" })}>
             {t("pro.history")}
           </button>
         ) : (
@@ -88,6 +88,22 @@ export function ProductView({ productId }: { productId: string }) {
             </ResponsiveContainer>
           </div>
         )}
+        {canUse(state, "priceHistory") && points.length ? (
+          <ul className="mt-3 grid gap-2">
+            {[...points].reverse().map((point) => {
+              const shop = state.stores.find((store) => store.id === point.storeId)?.name;
+              return (
+                <li key={`${point.storeId}-${point.at}`} className="flex min-w-0 items-start justify-between gap-3 text-sm">
+                  <span className="min-w-0">
+                    <span className="block break-words font-bold">{shop ?? t("common.shop")}</span>
+                    <span className="text-muted">{formatFullDate(point.at, state.settings.region)}</span>
+                  </span>
+                  <span className="shrink-0 font-bold tabular-nums">{formatMoney(point.paidBase, state.settings.currency)}</span>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
       </section>
       <div className="grid grid-cols-2 gap-2">
         <button

@@ -1,11 +1,13 @@
-import type { ReactNode } from "react";
+import { useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { Link, useCanGoBack, useRouter } from "@tanstack/react-router";
-import { Apple, Beef, Cookie, Croissant, CupSoda, Heart, Milk, PawPrint, Snowflake, Sparkles, Wheat, X } from "lucide-react";
+import { Apple, Beef, Cookie, Croissant, CupSoda, Heart, Mic, Milk, PawPrint, Snowflake, Sparkles, Wheat, X } from "lucide-react";
+import { toast } from "sonner";
 import { cn } from "@/lib/cn";
 import { useCart } from "@/lib/ekonomka/context";
-import { useT } from "@/lib/ekonomka/i18n";
+import { activeLocale, useT } from "@/lib/ekonomka/i18n";
+import { listenOnce } from "@/lib/ekonomka/voice";
 import { formatMoney, toBase } from "@/lib/ekonomka/money";
-import type { CurrencyCode, StockStatus, Tone } from "@/lib/ekonomka/types";
+import { SHOP_UNITS, type CurrencyCode, type StockStatus, type Tone, type Unit } from "@/lib/ekonomka/types";
 
 const ICONS = { milk: Milk, apple: Apple, wheat: Wheat, croissant: Croissant, beef: Beef, sparkles: Sparkles, heart: Heart, paw: PawPrint, cup: CupSoda, snow: Snowflake, cookie: Cookie };
 
@@ -38,7 +40,7 @@ export function statusClass(status: StockStatus) {
     case "in_stock":
       return "bg-primary-soft text-primary";
     case "running_low":
-      return "bg-accent-soft text-accent";
+      return "bg-accent-soft text-ink";
     case "empty":
       return "bg-alert-soft text-alert";
     default:
@@ -69,7 +71,7 @@ export function Cash({
 export function BackButton({ fallback, label, className, onIntent }: { fallback: "/" | "/pantry" | "/settings" | "/list" | "/deals"; label: string; className?: string; onIntent?: () => void }) {
   const router = useRouter();
   const can = useCanGoBack();
-  const classNames = cn("inline-flex min-h-11 items-center text-sm font-bold text-primary touch-manipulation", className);
+  const classNames = cn("tap w-fit", className);
   if (!can) return <Link to={fallback} className={classNames} onClick={onIntent}>{label}</Link>;
   return (
     <button type="button" className={classNames} onClick={() => { onIntent?.(); router.history.back(); }}>
@@ -105,7 +107,7 @@ export function SheetFrame({ title, onClose, children }: { title: string; onClos
       >
         <div className="mb-3 flex items-center justify-between gap-3">
           <h2 className="font-display text-2xl">{title}</h2>
-          <button type="button" className="grid size-11 place-items-center rounded-full bg-card" onClick={onClose} aria-label={t("common.close")}>
+          <button type="button" className="grid size-11 place-items-center rounded-full border border-line bg-card text-ink active:bg-primary-soft" onClick={onClose} aria-label={t("common.close")}>
             <X className="size-5" />
           </button>
         </div>
@@ -115,8 +117,76 @@ export function SheetFrame({ title, onClose, children }: { title: string; onClos
   );
 }
 
-export const btnPrimary = "inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary px-4 text-center font-bold text-paper disabled:opacity-50";
-export const btnSecondary = "inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-card px-4 text-center font-bold text-ink disabled:opacity-50";
+export function UnitSwitch({ value, onChange }: { value: Unit; onChange: (unit: Unit) => void }) {
+  const t = useT();
+  const units = SHOP_UNITS.includes(value) ? SHOP_UNITS : [value, ...SHOP_UNITS];
+  return (
+    <div className="flex flex-wrap gap-1" role="group">
+      {units.map((unit) => {
+        const on = unit === value;
+        return (
+          <button
+            key={unit}
+            type="button"
+            aria-pressed={on}
+            onClick={() => onChange(unit)}
+            className={`min-h-11 rounded-full border px-2.5 text-sm leading-snug font-bold ${on ? "border-primary bg-primary text-paper" : "border-primary bg-primary-soft text-ink"}`}
+          >
+            {t(`unit.${unit}`)}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export const btnPrimary = "inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary px-4 text-center font-bold text-paper active:brightness-95 disabled:opacity-50";
+export const btnSecondary = "inline-flex h-12 w-full items-center justify-center gap-2 rounded-full border border-primary bg-primary-soft px-4 text-center font-bold leading-snug text-ink active:brightness-95 disabled:opacity-50";
+export const chipOn = "inline-flex min-h-11 max-w-full items-center justify-center rounded-full border border-primary bg-primary px-3 text-center text-base leading-snug font-bold text-paper";
+export const chipOff = "inline-flex min-h-11 max-w-full items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-center text-base leading-snug font-bold text-ink";
+
+export function TalkButton({ onText }: { onText: (text: string) => void }) {
+  const t = useT();
+  const [listening, setListening] = useState(false);
+  const session = useRef<{ stop: () => void } | null>(null);
+
+  function hold(event: PointerEvent<HTMLButtonElement>) {
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    if (session.current) return;
+    const heard = listenOnce(activeLocale(), (text) => {
+      const name = text.replace(/\s+/g, " ").trim();
+      if (name) onText(name);
+    }, () => setListening(false));
+    if (!heard) {
+      toast(t("voice.unsupported"));
+      return;
+    }
+    session.current = heard;
+    setListening(true);
+  }
+
+  function release() {
+    session.current?.stop();
+    session.current = null;
+    setListening(false);
+  }
+
+  return (
+    <button
+      type="button"
+      aria-label={listening ? t("voice.listening") : t("voice.hold")}
+      aria-pressed={listening}
+      onPointerDown={hold}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onContextMenu={(event) => event.preventDefault()}
+      className={`grid size-14 shrink-0 place-items-center rounded-full border-2 text-paper shadow-card touch-manipulation ${listening ? "scale-105 border-alert bg-alert" : "border-primary bg-primary active:brightness-95"}`}
+    >
+      <Mic className="size-6" />
+    </button>
+  );
+}
 export const fieldClass = "h-12 w-full rounded-2xl border border-line bg-card px-3 text-base";
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {

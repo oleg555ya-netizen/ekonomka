@@ -1,10 +1,11 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { deleteState, loadState, saveState } from "./persist";
-import { buildSeed } from "./seed";
+import { buildFirstLaunch, buildSeed } from "./seed";
 import { adoptLanguage } from "./i18n";
 import { settlePeriods } from "./analytics";
 import { applyStoredTestTier, upgradeState } from "./upgrade";
+import { chooseCountry, convertCurrency } from "./mutate";
 import type { AppState } from "./types";
 
 const GUEST_KEY = "ekonomka.guest.v2";
@@ -36,6 +37,62 @@ function readGuest(): AppState | null {
   }
 }
 
+function carryGuestSettings(remote: AppState): AppState {
+  const guest = readGuest();
+  if (!guest) return remote;
+  const blank = !remote.settings.onboarded && remote.receipts.length === 0 && remote.list.length === 0 && (remote.ledger ?? []).length === 0;
+  if (blank) {
+    return {
+      ...remote,
+      stores: guest.stores,
+      settings: {
+        ...remote.settings,
+        language: guest.settings.language,
+        languageSet: guest.settings.languageSet,
+        region: guest.settings.region,
+        country: guest.settings.country,
+        regionSet: guest.settings.regionSet,
+        currency: guest.settings.currency,
+        currencyChosen: guest.settings.currencyChosen,
+        unitSystem: guest.settings.unitSystem,
+        budgetStartDay: guest.settings.budgetStartDay,
+        monthlyBudget: guest.settings.monthlyBudget,
+        radiusMeters: guest.settings.radiusMeters,
+        searchRadiusKm: guest.settings.searchRadiusKm,
+        distanceUnit: guest.settings.distanceUnit,
+        anchor: guest.settings.anchor,
+        lastFix: guest.settings.lastFix,
+        placeName: guest.settings.placeName,
+      },
+    };
+  }
+  let next = remote;
+  if (guest.settings.languageSet === true && guest.settings.language) {
+    next = { ...next, settings: { ...next.settings, language: guest.settings.language, languageSet: true } };
+  }
+  if (guest.settings.regionSet === true && guest.settings.country) {
+    if (guest.settings.country !== next.settings.country) next = chooseCountry(next, guest.settings.country);
+    next = {
+      ...next,
+      settings: {
+        ...next.settings,
+        regionSet: true,
+        unitSystem: guest.settings.unitSystem,
+        budgetStartDay: guest.settings.budgetStartDay,
+        radiusMeters: guest.settings.radiusMeters > 0 ? guest.settings.radiusMeters : next.settings.radiusMeters,
+        searchRadiusKm: (guest.settings.radiusMeters > 0 ? guest.settings.radiusMeters : next.settings.radiusMeters) / 1000,
+        anchor: guest.settings.lastFix?.country === next.settings.country ? guest.settings.anchor : next.settings.anchor,
+        lastFix: guest.settings.lastFix?.country === next.settings.country ? guest.settings.lastFix : next.settings.lastFix,
+        placeName: guest.settings.lastFix?.country === next.settings.country ? guest.settings.placeName : next.settings.placeName,
+      },
+    };
+  }
+  if (guest.settings.currencyChosen === true && guest.settings.currency !== next.settings.currency) {
+    next = convertCurrency(next, guest.settings.currency, true);
+  }
+  return next;
+}
+
 function writeGuest(state: AppState) {
   if (typeof localStorage === "undefined") return;
   try {
@@ -61,7 +118,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     booted.current = true;
     try {
       const guest = readGuest();
-      const initial = applyStoredTestTier(settlePeriods(upgradeState(guest ?? buildSeed())));
+      const initial = applyStoredTestTier(settlePeriods(upgradeState(guest ?? buildFirstLaunch())));
       if (!guest) writeGuest(initial);
       setState(initial);
     } catch (error) {
@@ -92,10 +149,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
         const remote = await loadState();
         if (cancel) return;
         if (remote) {
-          skipServer.current = true;
           const next = applyStoredTestTier(settlePeriods(upgradeState(remote)));
-          setState(next);
-          writeGuest(next);
+          const merged = carryGuestSettings(next);
+          skipServer.current = merged === next;
+          setState(merged);
+          writeGuest(merged);
           setSync("saved");
         } else if (state?.settings.consentData && sessionStorage.getItem("ekonomka.afterRegister") !== "1") {
           await saveState({ data: state });

@@ -34,15 +34,15 @@ export function AccountChip() {
 
   if (!user || user.isDevFallback) {
     return (
-      <Link to="/login" aria-label={`${t("account.guest")}, ${t("login.in")}`} className="inline-flex h-11 shrink-0 items-center gap-2 rounded-full bg-card pr-3 pl-1 text-ink">
-        <span className="grid size-9 place-items-center rounded-full bg-line">
-          <User className="size-4" />
+      <div className="flex max-w-full flex-wrap items-center justify-end gap-2">
+        <span className="inline-flex h-11 items-center gap-1.5 rounded-full border border-line bg-card pr-3 pl-1 text-sm font-bold">
+          <span className="grid size-9 place-items-center rounded-full bg-line">
+            <User className="size-4" />
+          </span>
+          {t("account.guest")}
         </span>
-        <span className="text-left leading-tight">
-          <span className="block text-sm font-bold">{t("account.guest")}</span>
-          <span className="block text-sm font-bold text-primary">{t("login.in")}</span>
-        </span>
-      </Link>
+        <Link to="/login" className="tap">{t("login.in")}</Link>
+      </div>
     );
   }
 
@@ -64,13 +64,13 @@ export function AccountChip() {
         <div className="absolute top-12 right-0 z-30 w-56 rounded-card bg-card p-3 text-ink shadow-card">
           <p className="truncate text-sm font-bold">{label}</p>
           {user.primaryEmail ? <p className="truncate text-sm text-muted">{user.primaryEmail}</p> : null}
-          <Link to="/settings" className="mt-3 flex min-h-11 items-center text-sm font-bold text-primary" onClick={() => setOpen(false)}>
+          <Link to="/settings" className="tap mt-3 w-full" onClick={() => setOpen(false)}>
             {t("common.settings")}
           </Link>
           {authEnabled && !gateSession ? (
             <button
               type="button"
-              className="flex min-h-11 items-center text-sm font-bold"
+              className="tap mt-2 w-full"
               disabled={signingOut}
               onClick={() => {
                 setSigningOut(true);

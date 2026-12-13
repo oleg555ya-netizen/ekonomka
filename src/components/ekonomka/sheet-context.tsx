@@ -23,7 +23,6 @@ export type Sheet =
   | { id: "checkout" }
   | { id: "pro" }
   | { id: "money" }
-  | { id: "voice" }
   | null;
 
 type OpenSheet = Exclude<Sheet, null>;

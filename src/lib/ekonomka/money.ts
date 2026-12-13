@@ -9,14 +9,48 @@ const PER_USD: Record<CurrencyCode, number> = {
   PLN: 3.95,
   GBP: 0.78,
   CZK: 23.2,
+  SEK: 10.5,
+  DKK: 6.9,
+  NOK: 10.8,
+  HUF: 370,
+  RON: 4.6,
+  BGN: 1.8,
+  CHF: 0.88,
+  RSD: 108,
+  ISK: 137,
+  BAM: 1.8,
+  ALL: 93,
+  MKD: 56,
+  MDL: 17.5,
 };
 
+const MINOR_DIGITS: Partial<Record<CurrencyCode, number>> = {
+  HUF: 0,
+  ISK: 0,
+};
+
+export function minorDigits(currency: CurrencyCode) {
+  return MINOR_DIGITS[currency] ?? 2;
+}
+
+/** Fixed euro adoption rate: 1 EUR = 1.95583 BGN. Result is whole euro cents. */
+export function levToEuro(amount: number) {
+  if (!Number.isFinite(amount)) return 0;
+  const levCents = Math.round(amount * 100);
+  const euroCents = Math.round((levCents * 100000) / 195583);
+  return euroCents / 100;
+}
+
 export function toUsd(amount: number, currency: CurrencyCode) {
-  return amount / PER_USD[currency];
+  const rate = PER_USD[currency];
+  if (!Number.isFinite(amount) || !Number.isFinite(rate) || rate === 0) return 0;
+  return amount / rate;
 }
 
 export function fromUsd(amount: number, currency: CurrencyCode) {
-  return amount * PER_USD[currency];
+  const rate = PER_USD[currency];
+  if (!Number.isFinite(amount) || !Number.isFinite(rate)) return 0;
+  return amount * rate;
 }
 
 export function toBase(amount: number, currency: CurrencyCode, base: CurrencyCode) {
@@ -36,10 +70,12 @@ export function receiptAmountToBase(amount: number, receipt: Pick<Receipt, "curr
 
 export function formatMoney(value: number, currency: CurrencyCode) {
   const amount = Number.isFinite(value) ? value : 0;
+  const digits = minorDigits(currency);
   return new Intl.NumberFormat(activeLocale(), {
     style: "currency",
     currency,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
   }).format(amount);
 }
 
@@ -77,8 +113,7 @@ export function prefersMetricDistance(settings: {
 }) {
   if (settings.distanceUnit === "mi" || settings.distanceUnit === "yd") return false;
   if (settings.distanceUnit === "km" || settings.distanceUnit === "m") return true;
-  if (settings.unitSystem === "METRIC" || settings.currency === "EUR") return true;
-  return settings.region !== "US";
+  return settings.unitSystem !== "IMPERIAL";
 }
 
 export function formatNearbyDistance(km: number, metric: boolean) {
@@ -139,6 +174,10 @@ export function parseDecimal(raw: string) {
   return Math.round(value * 100) / 100;
 }
 
+function onBudgetStartDay(date: Date, startDay: number) {
+  return date.getDate() === Math.min(startDay, daysInMonth(date.getFullYear(), date.getMonth()));
+}
+
 export function periodContaining(now: Date, startDay: number) {
   const day = Math.min(31, Math.max(1, Math.round(startDay) || 1));
   const today = startOfDay(now);
@@ -183,7 +222,8 @@ export function resolveBudgetWindow(input: {
     const month = periodContaining(input.now, startDay);
     return { ...month, factor: 1 };
   }
-  let start = parseDayKey(input.anchor) ?? periodContaining(input.now, startDay).start;
+  const anchored = parseDayKey(input.anchor);
+  let start = anchored && onBudgetStartDay(anchored, startDay) ? anchored : periodContaining(input.now, startDay).start;
   const endFor = (from: Date) => {
     const next = addMonthsOnStartDay(from, span, startDay);
     const end = new Date(next);
@@ -192,8 +232,14 @@ export function resolveBudgetWindow(input: {
   };
   let end = endFor(start);
   let guard = 0;
-  while (startOfDay(input.now).getTime() > end.getTime() && guard < 36) {
+  const today = startOfDay(input.now).getTime();
+  while (today > end.getTime() && guard < 36) {
     start = addMonthsOnStartDay(start, span, startDay);
+    end = endFor(start);
+    guard += 1;
+  }
+  while (today < start.getTime() && guard < 48) {
+    start = addMonthsOnStartDay(start, -span, startDay);
     end = endFor(start);
     guard += 1;
   }

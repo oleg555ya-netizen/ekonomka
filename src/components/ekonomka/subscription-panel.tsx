@@ -207,14 +207,14 @@ export function SubscriptionPanel() {
       <button type="button" className={btnSecondary} disabled={busy} onClick={() => void refresh()}>
         {t("pro.restore")}
       </button>
-      <div className="flex gap-3 text-sm font-bold">
-        <button type="button" className="text-primary" onClick={() => setLegal("policy")}>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="tap" onClick={() => setLegal("policy")}>
           {t("privacy.title")}
         </button>
-        <button type="button" className="text-primary" onClick={() => setLegal("terms")}>
+        <button type="button" className="tap" onClick={() => setLegal("terms")}>
           {t("privacy.termsTitle")}
         </button>
-        <Link to="/login" className="text-primary">
+        <Link to="/login" className="tap">
           {t("pro.signIn")}
         </Link>
       </div>

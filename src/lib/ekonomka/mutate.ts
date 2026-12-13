@@ -1,4 +1,4 @@
-import { CATEGORY_SEEDS, FREE_BANK_LIMIT, FREE_LOYALTY_LIMIT, locateStores, placeFor, regionById, storesFor } from "./catalog";
+import { CATEGORY_SEEDS, FREE_BANK_LIMIT, FREE_LOYALTY_LIMIT, REGIONS, citiesFor, cityLabel, locateStores, placeFor, regionById, storesFor } from "./catalog";
 import { clamp, fromCents, lineCents, normalizeName, round2, uid } from "./ids";
 import { getLanguage, translate } from "./i18n";
 import { dayKey, periodContaining, rateBetween, type BudgetSpan } from "./money";
@@ -22,15 +22,19 @@ import type {
   Unit,
   Measure,
   DistanceUnit,
+  LastFix,
+  LocationSource,
 } from "./types";
 import { HIDEABLE_SPEND } from "./types";
 import { isPro, PRIVACY_VERSION } from "./upgrade";
 import { lineSaved } from "./analytics";
-import { catalogCanonicalName, categoryForLine, matchQuickName, quickItem } from "./quick-catalog";
+import { catalogCanonicalName, categoryForLine, guessGroup, matchQuickName, quickItem } from "./quick-catalog";
 
-export function convertCurrency(state: AppState, next: CurrencyCode): AppState {
+export function convertCurrency(state: AppState, next: CurrencyCode, chosen = false): AppState {
   const from = state.settings.currency;
-  if (from === next) return state;
+  if (from === next) {
+    return chosen ? { ...state, settings: { ...state.settings, currencyChosen: true } } : state;
+  }
   const factor = rateBetween(from, next);
   const scale = (value: number) => round2(value * factor);
   return {
@@ -38,6 +42,7 @@ export function convertCurrency(state: AppState, next: CurrencyCode): AppState {
     settings: {
       ...state.settings,
       currency: next,
+      currencyChosen: chosen ? true : state.settings.currencyChosen,
       monthlyBudget: scale(state.settings.monthlyBudget),
       rolloverIn: scale(state.settings.rolloverIn),
       rolloverOffer: scale(state.settings.rolloverOffer),
@@ -85,14 +90,36 @@ export function applySetup(state: AppState, draft: SetupDraft): AppState {
     settings: {
       ...next.settings,
       language: draft.language,
+      languageSet: true,
       region: draft.region,
       country: draft.country,
+      regionSet: true,
+      currencyChosen: true,
       unitSystem: draft.unitSystem,
       budgetStartDay: clamp(Math.round(draft.startDay) || 1, 1, 31),
       monthlyBudget: round2(Math.max(0, draft.budget)),
       searchRadiusKm: draft.radiusKm,
       radiusMeters: Math.round(draft.radiusKm * 1000),
       anchor: draft.anchor,
+      lastFix: draft.anchor
+        ? {
+            lat: draft.anchor.lat,
+            lng: draft.anchor.lng,
+            accuracy: null,
+            source: "manual" as const,
+            country: draft.country,
+            placeName: draft.placeName || place.city,
+            at: new Date().toISOString(),
+          }
+        : {
+            lat: place.lat,
+            lng: place.lng,
+            accuracy: null,
+            source: "region" as const,
+            country: draft.country,
+            placeName: draft.placeName || place.city,
+            at: new Date().toISOString(),
+          },
       placeName: draft.placeName || place.city,
       onboarded: true,
       fresh: false,
@@ -172,10 +199,12 @@ export function addLedgerEntry(
     subcategoryId?: string | null;
     note?: string;
     allocations?: LedgerEntry["allocations"];
+    createdAt?: string;
   },
 ): AppState {
   const netAmount = round2(Math.max(0, input.netAmount));
   if (!netAmount) return state;
+  const parsedAt = input.createdAt ? Date.parse(input.createdAt) : NaN;
   const entry: LedgerEntry = {
     id: uid("ledger"),
     entryType: input.entryType,
@@ -184,7 +213,7 @@ export function addLedgerEntry(
     categoryId: input.entryType === "INCOME" ? null : input.categoryId ?? "groceries",
     subcategoryId: input.subcategoryId ?? null,
     note: input.note?.trim() ?? "",
-    createdAt: new Date().toISOString(),
+    createdAt: Number.isFinite(parsedAt) ? new Date(parsedAt).toISOString() : new Date().toISOString(),
     allocations: input.entryType === "INCOME" ? input.allocations ?? [] : [],
     hiddenFromHousehold: false,
   };
@@ -219,15 +248,117 @@ export function setHouseholdView(state: AppState, householdView: boolean): AppSt
   return { ...state, settings: { ...state.settings, householdView } };
 }
 
-export function setAnchor(state: AppState, anchor: { lat: number; lng: number } | null, placeName?: string): AppState {
+export function rememberPlace(
+  state: AppState,
+  input: { lat: number; lng: number; accuracy?: number | null; source: LocationSource; country?: string; placeName?: string },
+): AppState {
+  const lat = Number(input.lat);
+  const lng = Number(input.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) return state;
+  const accuracy = Number(input.accuracy);
+  const country = input.country || state.settings.country;
+  const placeName = input.placeName ?? state.settings.placeName;
+  const lastFix: LastFix = {
+    lat,
+    lng,
+    accuracy: Number.isFinite(accuracy) && accuracy >= 0 ? Math.round(accuracy) : null,
+    source: input.source,
+    country,
+    placeName,
+    at: new Date().toISOString(),
+  };
   return {
     ...state,
     settings: {
       ...state.settings,
-      anchor,
-      placeName: placeName ?? state.settings.placeName,
+      anchor: { lat, lng },
+      placeName,
+      lastFix,
     },
   };
+}
+
+export function restoreSavedPlace(state: AppState): AppState {
+  const fix = state.settings.lastFix;
+  const country = state.settings.country;
+  if (fix && fix.country === country && Number.isFinite(fix.lat) && Number.isFinite(fix.lng) && fix.source !== "region") {
+    const placeName = cityLabel(country, fix.lat, fix.lng, fix.placeName || state.settings.placeName);
+    if (
+      state.settings.anchor?.lat === fix.lat &&
+      state.settings.anchor?.lng === fix.lng &&
+      state.settings.placeName === placeName
+    ) {
+      return state;
+    }
+    return {
+      ...state,
+      settings: {
+        ...state.settings,
+        anchor: { lat: fix.lat, lng: fix.lng },
+        placeName,
+        lastFix: { ...fix, placeName },
+      },
+    };
+  }
+  const named = citiesFor(country).find((city) => city.city === state.settings.placeName);
+  if (named && named.city !== placeFor(country).city) {
+    if (state.settings.anchor?.lat === named.lat && state.settings.anchor?.lng === named.lng && state.settings.lastFix?.source === "manual") return state;
+    return rememberPlace(state, {
+      lat: named.lat,
+      lng: named.lng,
+      accuracy: null,
+      source: "manual",
+      country,
+      placeName: named.city,
+    });
+  }
+  if (fix && fix.country === country && fix.source === "region") {
+    const placeName = fix.placeName || state.settings.placeName || placeFor(country).city;
+    if (!state.settings.anchor && state.settings.placeName === placeName) return state;
+    return { ...state, settings: { ...state.settings, anchor: null, placeName } };
+  }
+  if (state.settings.anchor && state.settings.placeName) return state;
+  const place = placeFor(country);
+  const remembered = rememberPlace(state, {
+    lat: place.lat,
+    lng: place.lng,
+    accuracy: null,
+    source: "region",
+    country,
+    placeName: place.city,
+  });
+  return { ...remembered, settings: { ...remembered.settings, anchor: null, placeName: place.city } };
+}
+
+export function setAnchor(state: AppState, anchor: { lat: number; lng: number } | null, placeName?: string): AppState {
+  if (!anchor) {
+    const fix = state.settings.lastFix;
+    if (fix && fix.source !== "region" && fix.country === state.settings.country && Number.isFinite(fix.lat) && Number.isFinite(fix.lng)) {
+      const kept = cityLabel(state.settings.country, fix.lat, fix.lng, fix.placeName || placeName || state.settings.placeName);
+      return {
+        ...state,
+        settings: {
+          ...state.settings,
+          anchor: { lat: fix.lat, lng: fix.lng },
+          placeName: kept,
+          lastFix: { ...fix, placeName: kept },
+        },
+      };
+    }
+    const named = citiesFor(state.settings.country).find((city) => city.city === (placeName || state.settings.placeName));
+    const place = named ?? placeFor(state.settings.country);
+    const remembered = rememberPlace(state, {
+      lat: place.lat,
+      lng: place.lng,
+      accuracy: null,
+      source: named ? "manual" : "region",
+      country: state.settings.country,
+      placeName: place.city,
+    });
+    if (!named) return { ...remembered, settings: { ...remembered.settings, anchor: null, placeName: place.city } };
+    return remembered;
+  }
+  return rememberPlace(state, { lat: anchor.lat, lng: anchor.lng, source: "manual", placeName, accuracy: null });
 }
 
 export function setUnitSystem(state: AppState, unitSystem: AppState["settings"]["unitSystem"]): AppState {
@@ -235,7 +366,69 @@ export function setUnitSystem(state: AppState, unitSystem: AppState["settings"][
 }
 
 export function setLanguage(state: AppState, language: string): AppState {
-  return { ...state, settings: { ...state.settings, language } };
+  return { ...state, settings: { ...state.settings, language, languageSet: true } };
+}
+
+export function currencyFollowsCountry(state: AppState) {
+  if (state.settings.currencyChosen === true) return false;
+  if (state.settings.currencyChosen === false) return true;
+  return state.settings.fresh === true && state.settings.onboarded !== true;
+}
+
+/** Manual country pick. Currency follows the country only until the person chooses a currency. */
+export function chooseCountry(state: AppState, countryId: string): AppState {
+  const found = REGIONS.flatMap((region) =>
+    region.countries.map((country) => ({
+      id: country.id,
+      currency: country.currency,
+      region: region.id,
+      unitSystem: region.unitSystem,
+    })),
+  ).find((country) => country.id === countryId);
+  if (!found) return state;
+  const same = found.id === state.settings.country && found.region === state.settings.region;
+  let next = currencyFollowsCountry(state) ? convertCurrency(state, found.currency) : state;
+  const place = placeFor(found.id);
+  const keepFix = next.settings.lastFix?.country === found.id && next.settings.lastFix.source !== "region";
+  const catalog = storesFor(found.region, found.id);
+  const used = new Set<string>();
+  for (const receipt of next.receipts) if (receipt.storeId) used.add(receipt.storeId);
+  for (const item of next.list) if (item.targetStoreId) used.add(item.targetStoreId);
+  for (const card of next.loyaltyCards) if (card.storeId) used.add(card.storeId);
+  const kept = next.stores.filter((store) => !store.system || store.country === found.id || used.has(store.id));
+  const preferred = new Set(catalog.filter((store) => next.stores.some((saved) => saved.id === store.id && saved.preferred)).map((store) => store.id));
+  const seeded = catalog.map((store, index) => ({ ...store, preferred: preferred.size ? preferred.has(store.id) : index < 4 }));
+  const known = new Set(kept.map((store) => store.id));
+  const stores = locateStores([...kept, ...seeded.filter((store) => !known.has(store.id))], keepFix && next.settings.anchor ? { ...next.settings.anchor, city: next.settings.placeName } : place);
+  if (same && next === state) {
+    return { ...state, settings: { ...state.settings, regionSet: true } };
+  }
+  return {
+    ...next,
+    stores,
+    settings: {
+      ...next.settings,
+      region: found.region,
+      country: found.id,
+      regionSet: true,
+      unitSystem: state.settings.fresh ? found.unitSystem : state.settings.unitSystem,
+      radiusMeters: next.settings.radiusMeters > 0 ? next.settings.radiusMeters : 10_000,
+      searchRadiusKm: (next.settings.radiusMeters > 0 ? next.settings.radiusMeters : 10_000) / 1000,
+      anchor: keepFix ? next.settings.anchor : null,
+      placeName: keepFix ? next.settings.placeName : place.city,
+      lastFix: keepFix
+        ? next.settings.lastFix
+        : {
+            lat: place.lat,
+            lng: place.lng,
+            accuracy: null,
+            source: "region",
+            country: found.id,
+            placeName: place.city,
+            at: new Date().toISOString(),
+          },
+    },
+  };
 }
 
 export function setNotify(state: AppState, notify: boolean): AppState {
@@ -339,8 +532,12 @@ export function addToList(
   },
 ): AppState {
   const quantity = Math.max(0.01, input.quantity);
+  const named = !input.catalogId && !input.productId && input.customName ? matchQuickName(input.customName) : undefined;
+  const catalogId = input.catalogId ?? named?.id;
+  const categoryId = input.categoryId ?? named?.categoryId ?? (input.customName ? guessGroup(input.customName) : undefined);
+  const unit = input.unit ?? named?.unit;
   const customKey = input.customName?.trim().toLowerCase();
-  const byCatalog = input.catalogId ? state.list.find((item) => item.catalogId === input.catalogId) : undefined;
+  const byCatalog = catalogId ? state.list.find((item) => item.catalogId === catalogId) : undefined;
   const byProduct = !byCatalog && input.productId ? state.list.find((item) => item.productId === input.productId) : undefined;
   const byName = !byCatalog && !byProduct && customKey ? state.list.find((item) => !item.productId && item.customName?.trim().toLowerCase() === customKey) : undefined;
   const existing = byCatalog ?? byProduct ?? byName;
@@ -356,9 +553,9 @@ export function addToList(
               priceUnset: input.priceUnset ? item.priceUnset : false,
               regularUnit: input.regularUnit === undefined ? item.regularUnit : input.regularUnit,
               targetStoreId: input.storeId ?? item.targetStoreId,
-              unit: input.unit ?? item.unit,
-              categoryId: input.categoryId ?? item.categoryId,
-              catalogId: input.catalogId ?? item.catalogId,
+              unit: unit ?? item.unit,
+              categoryId: categoryId ?? item.categoryId,
+              catalogId: catalogId ?? item.catalogId,
               inCart: true,
             }
           : item,
@@ -367,16 +564,16 @@ export function addToList(
   }
   const item: ListItem = {
     id: uid("li"),
-    productId: input.productId,
+    productId: input.productId ?? named?.productId,
     customName: input.customName?.trim(),
     quantity: round2(quantity),
     paidUnit: input.priceUnset ? 0 : round2(Math.max(0, input.paidUnit)),
     priceUnset: input.priceUnset || undefined,
     regularUnit: input.regularUnit == null ? null : round2(input.regularUnit),
     targetStoreId: input.storeId,
-    unit: input.unit,
-    categoryId: input.categoryId,
-    catalogId: input.catalogId,
+    unit,
+    categoryId,
+    catalogId,
     inCart: true,
     checked: false,
     reason: input.reason,

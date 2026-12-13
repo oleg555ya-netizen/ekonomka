@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { authEnabled } from "@/lib/auth/flag";
@@ -10,11 +10,12 @@ import { acceptPrivacy, setConsents, setHouseholdName, setLanguage, setNotify, t
 import { SPEND_IDS } from "@/lib/ekonomka/types";
 import { buildSeed } from "@/lib/ekonomka/seed";
 import { canUse, proTestSwitcherEnabled, resolveAccess, setTestTier } from "@/lib/ekonomka/upgrade";
-import { setActiveLanguage, useT } from "@/lib/ekonomka/i18n";
+import { useT } from "@/lib/ekonomka/i18n";
+import { LanguagePicker } from "./language-select";
 import { ConsentModal, PrivacyModal } from "./privacy-policy";
 import { SubscriptionPanel } from "./subscription-panel";
 import { useSheet } from "./sheet-context";
-import { BackButton, PageHeader, StoreMark, btnPrimary, btnSecondary } from "./ui";
+import { BackButton, PageHeader, StoreMark, btnPrimary, btnSecondary, chipOff, chipOn } from "./ui";
 
 function download(filename: string, text: string, type: string) {
   const blob = new Blob([text], { type });
@@ -28,6 +29,25 @@ function download(filename: string, text: string, type: string) {
 
 export function SettingsView() {
   const { state, update, replace, wipe, mode, sync } = useCart();
+  const [languageOpen, setLanguageOpen] = useState(false);
+  const languageRoot = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!languageOpen) return;
+    function onPointer(event: PointerEvent) {
+      const target = event.target;
+      if (target instanceof Node && languageRoot.current?.contains(target)) return;
+      setLanguageOpen(false);
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setLanguageOpen(false);
+    }
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [languageOpen]);
   const { open } = useSheet();
   const { user } = useCurrentUserState();
   const [confirm, setConfirm] = useState<"none" | "reset" | "wipe">("none");
@@ -86,25 +106,19 @@ export function SettingsView() {
           {t("set.invite")}
         </button>
       </section>
-      <section className="grid gap-2">
+      <section className="grid gap-2" ref={languageRoot}>
         <h2 className="font-display text-2xl">{t("set.language")}</h2>
         <p className="text-sm text-muted">{t("set.languageHint")}</p>
-        <div className="flex flex-wrap gap-2">
-          {LANGUAGES.map((language) => (
-            <button
-              key={language.id}
-              type="button"
-              className={`h-10 rounded-full px-3 text-sm font-bold ${state.settings.language === language.id ? "bg-ink text-paper" : "bg-card"}`}
-              onClick={() => {
-                setActiveLanguage(language.id);
-                update((current) => setLanguage(current, language.id));
-                toast(language.native);
-              }}
-            >
-              {language.native}
-            </button>
-          ))}
-        </div>
+        <LanguagePicker
+          id="settings-languages"
+          open={languageOpen}
+          onToggle={() => setLanguageOpen((open) => !open)}
+          onSelect={(id) => {
+            update((current) => setLanguage(current, id));
+            setLanguageOpen(false);
+            toast(LANGUAGES.find((item) => item.id === id)?.native ?? id);
+          }}
+        />
       </section>
       <section className="grid gap-2">
         <h2 className="font-display text-2xl">{t("set.regionTitle")}</h2>
@@ -124,7 +138,7 @@ export function SettingsView() {
               <li key={store.id} className="flex items-center gap-2">
                 <StoreMark name={store.name} tone={store.tone} />
                 <span className="flex-1 text-sm font-bold">{store.name}</span>
-                <button type="button" className="h-10 rounded-full bg-card px-3 text-sm font-bold" onClick={() => update((current) => togglePreferred(current, store.id))}>
+                <button type="button" className={chipOff} onClick={() => update((current) => togglePreferred(current, store.id))}>
                   {store.preferred ? t("set.favorite") : t("common.add")}
                 </button>
               </li>
@@ -135,7 +149,7 @@ export function SettingsView() {
         <h2 className="font-display text-2xl">{t("set.spend")}</h2>
         <div className="flex flex-wrap gap-2">
           {SPEND_IDS.map((id) => (
-            <button key={id} type="button" className={`h-10 rounded-full px-3 text-sm font-bold ${state.settings.spendVisible[id] !== false ? "bg-ink text-paper" : "bg-card text-muted"}`} onClick={() => update((current) => toggleSpendVisible(current, id))}>
+            <button key={id} type="button" aria-pressed={state.settings.spendVisible[id] !== false} className={state.settings.spendVisible[id] !== false ? chipOn : chipOff} onClick={() => update((current) => toggleSpendVisible(current, id))}>
               {t(`spend.${id}`)}
             </button>
           ))}

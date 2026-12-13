@@ -1,9 +1,14 @@
+import { EUROPE_BUDGETS, EUROPE_CITIES, EUROPE_COUNTRIES, EUROPE_CURRENCIES, EUROPE_LANGUAGES, EUROPE_PLACES, EUROPE_STORES } from "./europe";
+import { messages } from "./i18n";
+import { haversineKm } from "./money";
 import type { CurrencyCode, RegionCode, Store, StoreCategory, Tone } from "./types";
 
 export type LanguageOption = { id: string; name: string; native: string };
 
 export const LANGUAGES: LanguageOption[] = [
   { id: "en", name: "English", native: "English" },
+  { id: "en-US", name: "English (US)", native: "English (US)" },
+  { id: "en-CA", name: "English (Canada)", native: "English (Canada)" },
   { id: "uk", name: "Ukrainian", native: "Українська" },
   { id: "ru", name: "Russian", native: "Русский" },
   { id: "de", name: "German", native: "Deutsch" },
@@ -13,6 +18,7 @@ export const LANGUAGES: LanguageOption[] = [
   { id: "it", name: "Italian", native: "Italiano" },
   { id: "cs", name: "Czech", native: "Čeština" },
   { id: "nl", name: "Dutch", native: "Nederlands" },
+  ...EUROPE_LANGUAGES,
 ];
 
 export type CountryOption = { id: string; name: string; currency: CurrencyCode };
@@ -49,6 +55,7 @@ export const REGIONS: RegionOption[] = [
       { id: "IT", name: "Italy", currency: "EUR" },
       { id: "NL", name: "Netherlands", currency: "EUR" },
       { id: "CZ", name: "Czechia", currency: "CZK" },
+      ...EUROPE_COUNTRIES,
     ],
   },
   {
@@ -77,6 +84,7 @@ export const CURRENCIES: { id: CurrencyCode; label: string }[] = [
   { id: "PLN", label: "Zloty" },
   { id: "GBP", label: "Pound sterling" },
   { id: "CZK", label: "Czech koruna" },
+  ...EUROPE_CURRENCIES,
 ];
 
 const TONES: Tone[] = ["navy", "teal", "persimmon", "sand", "mist"];
@@ -172,6 +180,7 @@ const BY_COUNTRY: Record<string, SeedStore[]> = {
     { name: "Food Basics" },
     { name: "Dollarama" },
   ],
+  ...EUROPE_STORES,
 };
 
 export const AFFILIATES: Record<string, string> = {
@@ -206,6 +215,7 @@ export const PLACES: Record<string, Place> = {
   CZ: { lat: 50.0755, lng: 14.4378, city: "Prague" },
   US: { lat: 30.2672, lng: -97.7431, city: "Austin" },
   CA: { lat: 43.6532, lng: -79.3832, city: "Toronto" },
+  ...EUROPE_PLACES,
 };
 
 const DISTANCES_KM = [0.6, 1.3, 2.2, 2.9, 4.6, 7.5, 11, 14, 18];
@@ -214,16 +224,127 @@ export function regionById(id: RegionCode) {
   return REGIONS.find((region) => region.id === id) ?? REGIONS[2]!;
 }
 
+export const CITIES: Record<string, Place[]> = {
+  UA: [
+    { lat: 50.4501, lng: 30.5234, city: "Kyiv" },
+    { lat: 49.8397, lng: 24.0297, city: "Lviv" },
+    { lat: 49.9935, lng: 36.2304, city: "Kharkiv" },
+    { lat: 46.4825, lng: 30.7233, city: "Odesa" },
+    { lat: 48.4647, lng: 35.0462, city: "Dnipro" },
+  ],
+  DE: [
+    { lat: 52.52, lng: 13.405, city: "Berlin" },
+    { lat: 53.5511, lng: 9.9937, city: "Hamburg" },
+    { lat: 48.1351, lng: 11.582, city: "Munich" },
+    { lat: 50.9375, lng: 6.9603, city: "Cologne" },
+    { lat: 50.1109, lng: 8.6821, city: "Frankfurt" },
+  ],
+  PL: [
+    { lat: 52.2297, lng: 21.0122, city: "Warsaw" },
+    { lat: 50.0647, lng: 19.945, city: "Krakow" },
+    { lat: 54.352, lng: 18.6466, city: "Gdansk" },
+    { lat: 51.1079, lng: 17.0385, city: "Wroclaw" },
+  ],
+  FR: [
+    { lat: 48.8566, lng: 2.3522, city: "Paris" },
+    { lat: 45.764, lng: 4.8357, city: "Lyon" },
+    { lat: 43.2965, lng: 5.3698, city: "Marseille" },
+  ],
+  ES: [
+    { lat: 40.4168, lng: -3.7038, city: "Madrid" },
+    { lat: 41.3874, lng: 2.1686, city: "Barcelona" },
+    { lat: 37.3891, lng: -5.9845, city: "Seville" },
+  ],
+  IT: [
+    { lat: 45.4642, lng: 9.19, city: "Milan" },
+    { lat: 41.9028, lng: 12.4964, city: "Rome" },
+    { lat: 45.4384, lng: 10.9916, city: "Verona" },
+  ],
+  NL: [
+    { lat: 52.3676, lng: 4.9041, city: "Amsterdam" },
+    { lat: 51.9225, lng: 4.4792, city: "Rotterdam" },
+    { lat: 52.0907, lng: 5.1214, city: "Utrecht" },
+  ],
+  CZ: [
+    { lat: 50.0755, lng: 14.4378, city: "Prague" },
+    { lat: 49.1951, lng: 16.6068, city: "Brno" },
+  ],
+  US: [
+    { lat: 30.2672, lng: -97.7431, city: "Austin" },
+    { lat: 40.7128, lng: -74.006, city: "New York" },
+    { lat: 34.0522, lng: -118.2437, city: "Los Angeles" },
+    { lat: 41.8781, lng: -87.6298, city: "Chicago" },
+  ],
+  CA: [
+    { lat: 43.6532, lng: -79.3832, city: "Toronto" },
+    { lat: 45.5017, lng: -73.5673, city: "Montreal" },
+    { lat: 49.2827, lng: -123.1207, city: "Vancouver" },
+  ],
+  ...EUROPE_CITIES,
+};
+
+export function citiesFor(country: string): Place[] {
+  const list = CITIES[country] ?? [placeFor(country)];
+  const home = placeFor(country);
+  return list.some((place) => place.city === home.city) ? list : [home, ...list];
+}
+
 export function placeFor(country: string): Place {
   return PLACES[country] ?? PLACES.US!;
 }
 
-export function nearbyPlaceName(country: string, placeName: string, hasAnchor: boolean) {
-  const local = placeFor(country).city;
-  if (hasAnchor) return placeName || local;
-  const foreignDefault = Object.values(PLACES).some((place) => place.city === placeName && place.city !== local);
-  if (!placeName || foreignDefault) return local;
-  return placeName;
+export function nearestCity(country: string, lat: number, lng: number, maxKm = 80): Place | null {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  let best: Place | null = null;
+  let bestKm = maxKm;
+  for (const city of citiesFor(country)) {
+    const km = haversineKm({ lat, lng }, city);
+    if (km <= bestKm) {
+      best = city;
+      bestKm = km;
+    }
+  }
+  return best;
+}
+
+function knownCity(country: string, placeName?: string) {
+  const name = placeName?.trim();
+  if (!name) return "";
+  return citiesFor(country).some((city) => city.city === name) ? name : "";
+}
+
+function isCountryLabel(country: string, placeName: string) {
+  const name = placeName.trim().toLowerCase();
+  if (!name || name === country.toLowerCase()) return true;
+  const key = `country.${country}`;
+  return Object.values(messages).some((table) => table[key]?.toLowerCase() === name);
+}
+
+export function cityLabel(country: string, lat: number, lng: number, placeName?: string): string {
+  const exact = knownCity(country, placeName);
+  if (exact) return exact;
+  const near = nearestCity(country, lat, lng)?.city;
+  if (near) return near;
+  const named = placeName?.trim();
+  if (named && !isCountryLabel(country, named)) return named;
+  return placeFor(country).city;
+}
+
+/** City for the deals line. A saved country name is not used in place of a town. */
+export function displayCity(country: string, placeName: string | undefined, coords?: { lat: number; lng: number } | null) {
+  const known = knownCity(country, placeName);
+  if (known) return known;
+  if (coords && Number.isFinite(coords.lat) && Number.isFinite(coords.lng)) {
+    const near = nearestCity(country, coords.lat, coords.lng)?.city;
+    if (near) return near;
+  }
+  const named = placeName?.trim();
+  if (named && !isCountryLabel(country, named)) return named;
+  return placeFor(country).city;
+}
+
+export function nearbyPlaceName(country: string, placeName: string, _hasAnchor: boolean) {
+  return displayCity(country, placeName, null);
 }
 
 export function defaultBudget(currency: CurrencyCode) {
@@ -243,7 +364,7 @@ export function defaultBudget(currency: CurrencyCode) {
     case "CZK":
       return 16000;
     default:
-      return 800;
+      return EUROPE_BUDGETS[currency] ?? 800;
   }
 }
 

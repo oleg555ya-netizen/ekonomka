@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { QUICK_GROUPS, QUICK_ITEMS, type QuickGroup, type QuickItem } from "@/lib/ekonomka/quick-catalog";
 import { useT } from "@/lib/ekonomka/i18n";
+import type { Unit } from "@/lib/ekonomka/types";
+import { TalkButton, UnitSwitch, chipOff, chipOn } from "./ui";
 
 export function CatalogSheet({
   open,
@@ -18,13 +20,14 @@ export function CatalogSheet({
   quantities: Record<string, number>;
   itemCount: number;
   onClose: () => void;
-  onAdd: (item: QuickItem) => void;
+  onAdd: (item: QuickItem, unit?: Unit) => void;
   onCustom: (name: string) => void;
   onBasket: () => void;
 }) {
   const t = useT();
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState<QuickGroup | "recent">("recent");
+  const [picked, setPicked] = useState<Record<string, Unit>>({});
   const q = query.trim().toLowerCase();
   const items = useMemo(() => {
     if (q) return QUICK_ITEMS.filter((item) => t(`quick.item.${item.id}`).toLowerCase().includes(q));
@@ -49,7 +52,8 @@ export function CatalogSheet({
             placeholder={t("quick.search")}
             className="h-12 min-w-0 flex-1 rounded-2xl border border-line bg-card px-3"
           />
-          <button type="button" className="grid size-12 shrink-0 place-items-center rounded-full bg-card" onClick={onClose} aria-label={t("common.close")}>
+          <TalkButton onText={(text) => onCustom(text)} />
+          <button type="button" className="grid size-12 shrink-0 place-items-center rounded-full border border-line bg-card text-ink active:bg-primary-soft" onClick={onClose} aria-label={t("common.close")}>
             <X className="size-5" />
           </button>
         </div>
@@ -65,7 +69,7 @@ export function CatalogSheet({
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
           {q && !exact ? (
-            <button type="button" className="mb-2 flex h-12 w-full items-center rounded-2xl bg-primary-soft px-3 text-left font-bold" onClick={() => onCustom(query.trim())}>
+            <button type="button" className="mb-2 flex min-h-12 w-full items-center rounded-2xl border border-primary bg-primary px-3 text-left font-bold text-paper active:brightness-95" onClick={() => onCustom(query.trim())}>
               {t("quick.custom", { name: query.trim() })}
             </button>
           ) : null}
@@ -73,17 +77,19 @@ export function CatalogSheet({
           <ul className="grid gap-1 pb-2">
             {items.map((item) => {
               const count = quantities[item.id] ?? quantities[item.productId ?? ""] ?? 0;
+              const unit = picked[item.id] ?? item.unit;
               return (
-                <li key={item.id}>
-                  <button type="button" className="flex h-12 w-full items-center gap-3 rounded-2xl px-2 text-left hover:bg-card" onClick={() => onAdd(item)}>
+                <li key={item.id} className="grid gap-1">
+                  <button type="button" className="flex min-h-12 w-full items-center gap-3 rounded-2xl border border-line bg-card px-3 text-left font-bold text-ink active:bg-primary-soft" onClick={() => onAdd(item, unit)}>
                     <span className="min-w-0 flex-1 truncate font-bold">{t(`quick.item.${item.id}`)}</span>
-                    <span className="text-sm text-muted">{t(`unit.${item.unit}`)}</span>
+                    <span className="text-sm text-muted">{t(`unit.${unit}`)}</span>
                     {count > 0 ? (
                       <span className="grid min-w-7 place-items-center rounded-full bg-primary px-1.5 text-sm font-bold text-paper tabular-nums">{trimQty(count)}</span>
                     ) : (
                       <span className="w-7 text-center text-lg font-bold text-primary">+</span>
                     )}
                   </button>
+                  <UnitSwitch value={unit} onChange={(next) => setPicked((current) => ({ ...current, [item.id]: next }))} />
                 </li>
               );
             })}
@@ -100,7 +106,7 @@ export function CatalogSheet({
 
 function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: string }) {
   return (
-    <button type="button" onClick={onClick} className={`h-10 shrink-0 rounded-full px-3 text-sm font-bold ${active ? "bg-ink text-paper" : "bg-card text-ink"}`}>
+    <button type="button" onClick={onClick} aria-pressed={active} className={`${active ? chipOn : chipOff} shrink-0`}>
       {children}
     </button>
   );

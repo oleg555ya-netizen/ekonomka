@@ -1,19 +1,18 @@
-import { useRef, useState } from "react";
-import { Mic } from "lucide-react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { useCart } from "@/lib/ekonomka/context";
-import { activeLocale, useT } from "@/lib/ekonomka/i18n";
+import { useT } from "@/lib/ekonomka/i18n";
 import { addLedgerEntry, addToList } from "@/lib/ekonomka/mutate";
 import { parseDecimal } from "@/lib/ekonomka/money";
 import { SPEND_IDS, SPEND_SUBS, type SpendId } from "@/lib/ekonomka/types";
-import { listenOnce, parseVoice, type VoiceDraft } from "@/lib/ekonomka/voice";
+import type { VoiceDraft } from "@/lib/ekonomka/voice";
 import { canUse } from "@/lib/ekonomka/upgrade";
 import { useSheet } from "./sheet-context";
-import { SheetFrame, btnPrimary, btnSecondary, fieldClass } from "./ui";
+import { SheetFrame, btnPrimary, chipOff, chipOn, fieldClass } from "./ui";
 
 const EMPTY: VoiceDraft = { kind: "expense", amount: null, categoryId: "groceries", note: "", item: "" };
 
-export function LedgerSheet({ voice = false }: { voice?: boolean }) {
+export function LedgerSheet() {
   const { state, update } = useCart();
   const { close, open } = useSheet();
   const t = useT();
@@ -21,35 +20,7 @@ export function LedgerSheet({ voice = false }: { voice?: boolean }) {
   const [showTax, setShowTax] = useState(false);
   const [tax, setTax] = useState("");
   const [amountText, setAmountText] = useState("");
-  const [listening, setListening] = useState(false);
-  const session = useRef<{ stop: () => void } | null>(null);
   const subs = SPEND_SUBS.filter((item) => item.parentId === draft.categoryId);
-
-  function apply(text: string) {
-    const next = parseVoice(text);
-    setDraft({ ...next, categoryId: next.categoryId ?? (next.kind === "income" ? null : "groceries") });
-    setAmountText(next.amount == null ? "" : String(next.amount));
-  }
-
-  function hold() {
-    const heard = listenOnce(
-      activeLocale(),
-      (text) => apply(text),
-      () => setListening(false),
-    );
-    if (!heard) {
-      toast(t("voice.unsupported"));
-      return;
-    }
-    session.current = heard;
-    setListening(true);
-  }
-
-  function release() {
-    session.current?.stop();
-    session.current = null;
-    setListening(false);
-  }
 
   function save() {
     if (draft.kind === "item") {
@@ -76,21 +47,11 @@ export function LedgerSheet({ voice = false }: { voice?: boolean }) {
   }
 
   return (
-    <SheetFrame title={voice ? t("voice.heard") : t("money.title")} onClose={close}>
+    <SheetFrame title={t("money.title")} onClose={close}>
       <p className="mb-3 text-sm text-muted">{t("money.optional")}</p>
-      <button
-        type="button"
-        className={btnSecondary}
-        onPointerDown={hold}
-        onPointerUp={release}
-        onPointerLeave={release}
-      >
-        <Mic className="size-4" /> {listening ? t("voice.listening") : t("voice.hold")}
-      </button>
-      {draft.note ? <p className="mt-2 text-sm font-bold">{t("voice.heard")}: {draft.note}</p> : null}
       <div className="mt-3 grid grid-cols-4 gap-1">
         {(["expense", "refund", "income", "item"] as const).map((kind) => (
-          <button key={kind} type="button" className={`h-10 rounded-full text-sm font-bold ${draft.kind === kind ? "bg-ink text-paper" : "bg-card"}`} onClick={() => setDraft({ ...draft, kind })}>
+          <button key={kind} type="button" aria-pressed={draft.kind === kind} className={`${draft.kind === kind ? chipOn : chipOff} w-full px-1 whitespace-normal`} onClick={() => setDraft({ ...draft, kind })}>
             {t(kind === "item" ? "list.addItem" : `money.${kind}`)}
           </button>
         ))}
@@ -122,7 +83,7 @@ export function LedgerSheet({ voice = false }: { voice?: boolean }) {
         <>
           <button
             type="button"
-            className="mt-2 text-sm font-bold text-primary"
+            className="tap mt-2 w-fit"
             onClick={() => {
               if (!canUse(state, "taxIncome")) {
                 open({ id: "pro" });

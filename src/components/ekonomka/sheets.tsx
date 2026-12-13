@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Camera, CreditCard, Keyboard, Mic, ScanBarcode } from "lucide-react";
+import { Camera, CreditCard, Keyboard, ScanBarcode, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { CURRENCIES } from "@/lib/ekonomka/catalog";
 import { useCart } from "@/lib/ekonomka/context";
-import { budgetSnapshot, productLabel, suggestPrice } from "@/lib/ekonomka/analytics";
-import { fromCents, lineCents, round2 } from "@/lib/ekonomka/ids";
+import { budgetSnapshot, listItemName, productLabel, suggestPrice } from "@/lib/ekonomka/analytics";
+import { fromCents, lineCents, round2, toCents } from "@/lib/ekonomka/ids";
 import { dayKey, formatMoney, parseDecimal, rateBetween } from "@/lib/ekonomka/money";
 import {
   BARCODE_FORMATS,
@@ -14,6 +14,7 @@ import {
   addStore,
   atCardLimit,
   checkout,
+  updateListItem,
   commitPurchase,
   convertCurrency,
   productByBarcode,
@@ -78,7 +79,6 @@ export function Sheets() {
   if (sheet.id === "store") return <StoreSheet />;
   if (sheet.id === "checkout") return <CheckoutSheet />;
   if (sheet.id === "money") return <LedgerSheet />;
-  if (sheet.id === "voice") return <LedgerSheet voice />;
   return <ProSheet />;
 }
 
@@ -90,7 +90,7 @@ function MenuSheet({ onClose }: { onClose: () => void }) {
     { label: t("sheet.enterPurchase"), icon: Keyboard, sheet: { id: "purchase" as const } },
     { label: t("sheet.addLoyalty"), icon: Camera, sheet: { id: "loyalty" as const } },
     { label: t("sheet.addBank"), icon: CreditCard, sheet: { id: "bank" as const } },
-    { label: t("money.title"), icon: Mic, sheet: { id: "voice" as const } },
+    { label: t("money.title"), icon: Wallet, sheet: { id: "money" as const } },
   ];
   return (
     <SheetFrame title={t("sheet.add")} onClose={onClose}>
@@ -288,7 +288,7 @@ function PurchaseSheet({ prefill }: { prefill?: PurchasePrefill }) {
                 })}
               </select>
               <select className={fieldClass} value={line.unit} onChange={(event) => patch(setLines, line.key, { unit: event.target.value as Unit })}>
-                {(["pcs", "kg", "g", "l", "ml", "oz", "lb"] as Unit[]).map((unit) => (
+                {(["pcs", "pack", "kg", "g", "l", "ml", "oz", "lb"] as Unit[]).map((unit) => (
                   <option key={unit} value={unit}>
                     {t(`unit.${unit}`)}
                   </option>
@@ -402,7 +402,7 @@ function ScanSheet() {
       <p className="mt-3 text-sm font-bold">{t("sheet.samples")}</p>
       <div className="mt-2 flex flex-wrap gap-2">
         {state.products.slice(0, 6).map((item) => (
-          <button key={item.id} type="button" className="h-10 rounded-full bg-card px-3 text-sm font-bold" onClick={() => { setFound(null); setManual(item.barcode ?? item.id); }}>
+          <button key={item.id} type="button" className="min-h-11 rounded-full border border-line bg-card px-3 text-sm font-bold text-ink active:bg-primary-soft" onClick={() => { setFound(null); setManual(item.barcode ?? item.id); }}>
             {productLabel(item, t)}
           </button>
         ))}
@@ -641,7 +641,7 @@ function BudgetSheet() {
       <p className="font-display text-5xl">{formatMoney(Number(raw) || 0, state.settings.currency)}</p>
       <div className="mt-4 grid grid-cols-3 gap-2">
         {["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "⌫"].map((key) => (
-          <button key={key} type="button" className="h-14 rounded-2xl bg-card text-xl font-bold" onClick={() => press(key)}>
+          <button key={key} type="button" className="h-14 rounded-2xl border border-line bg-card text-xl font-bold text-ink active:bg-primary-soft" onClick={() => press(key)}>
             {key}
           </button>
         ))}
@@ -675,7 +675,7 @@ function CurrencySheet() {
             type="button"
             className={item.id === state.settings.currency ? btnPrimary : btnSecondary}
             onClick={() => {
-              update((current) => convertCurrency(current, item.id));
+              update((current) => convertCurrency(current, item.id, true));
               toast(t("sheet.currencyNow", { code: item.id }));
               close();
             }}
@@ -736,6 +736,42 @@ function StoreSheet() {
   );
 }
 
+function unitCentsForTotal(totalCents: number, quantities: number[]) {
+  const qty = quantities.map((value) => (Number.isFinite(value) && value > 0 ? value : 1));
+  if (!qty.length || totalCents <= 0) return qty.map(() => 0);
+  const weights = qty.map((value) => Math.max(1, Math.round(value * 1000)));
+  const weightSum = weights.reduce((sum, value) => sum + value, 0);
+  const shares: number[] = [];
+  let used = 0;
+  weights.forEach((weight, index) => {
+    if (index === weights.length - 1) shares.push(Math.max(0, totalCents - used));
+    else {
+      const share = Math.floor((totalCents * weight) / weightSum);
+      shares.push(share);
+      used += share;
+    }
+  });
+  const units = shares.map((share, index) => Math.max(0, Math.round(share / qty[index]!)));
+  const sum = () => units.reduce((acc, unit, index) => acc + Math.round(unit * qty[index]!), 0);
+  let drift = totalCents - sum();
+  let guard = 0;
+  const last = units.length - 1;
+  while (drift !== 0 && guard < 4000) {
+    const step = drift > 0 ? 1 : -1;
+    const next = units[last]! + step;
+    if (next < 0) break;
+    units[last] = next;
+    const nextDrift = totalCents - sum();
+    if (Math.abs(nextDrift) >= Math.abs(drift)) {
+      units[last] = next - step;
+      break;
+    }
+    drift = nextDrift;
+    guard += 1;
+  }
+  return units;
+}
+
 function CheckoutSheet() {
   const { state, update } = useCart();
   const { close } = useSheet();
@@ -744,6 +780,7 @@ function CheckoutSheet() {
   const [storeId, setStoreId] = useState(checked.find((item) => item.targetStoreId)?.targetStoreId ?? state.stores.find((store) => store.preferred)?.id ?? state.stores[0]?.id ?? "");
   const [cardId, setCardId] = useState(state.bankCards[0]?.id ?? "");
   const [taxRate, setTaxRate] = useState(state.settings.region === "US" || state.settings.region === "CA" ? "8.25" : "0");
+  const [receiptTotal, setReceiptTotal] = useState("");
   const snap = budgetSnapshot(state, Date.now());
   const lineTotal = (item: { priceUnset?: boolean; paidUnit: number; quantity: number }) =>
     item.priceUnset || !Number.isFinite(item.paidUnit) || !Number.isFinite(item.quantity) ? 0 : lineCents(item.paidUnit, item.quantity);
@@ -787,6 +824,54 @@ function CheckoutSheet() {
           ))}
         </select>
       </label>
+      <ul className="mt-3 grid gap-2">
+        {checked.map((item) => {
+          const lineStoreId = item.targetStoreId || storeId;
+          const lineStore = state.stores.find((store) => store.id === lineStoreId);
+          const ownStore = Boolean(item.targetStoreId && item.targetStoreId !== storeId);
+          return (
+          <li key={item.id} className="grid grid-cols-[minmax(0,1fr)_7rem] items-start gap-2">
+            <span className="min-w-0">
+              <span className="block break-words text-base font-bold">{listItemName(state, item, t)}</span>
+              {ownStore && lineStore ? <span className="mt-0.5 block break-words text-sm font-bold text-muted">{lineStore.name}</span> : null}
+            </span>
+            <input
+              className={fieldClass}
+              inputMode="decimal"
+              aria-label={t("sheet.linePrice")}
+              placeholder={t("sheet.linePrice")}
+              defaultValue={item.priceUnset ? "" : String(item.paidUnit)}
+              onBlur={(event) => {
+                const parsed = parseDecimal(event.target.value);
+                update((current) => updateListItem(current, item.id, parsed == null ? { paidUnit: 0, priceUnset: true } : { paidUnit: parsed, priceUnset: false }));
+              }}
+            />
+          </li>
+          );
+        })}
+      </ul>
+      <label className="mt-3 grid gap-1 text-sm font-semibold">
+        {t("sheet.receiptTotal")}
+        <input
+          className={fieldClass}
+          inputMode="decimal"
+          value={receiptTotal}
+          placeholder="0"
+          onChange={(event) => setReceiptTotal(event.target.value)}
+          onBlur={() => {
+            const parsed = parseDecimal(receiptTotal);
+            if (parsed == null || parsed <= 0) return;
+            const cents = unitCentsForTotal(toCents(parsed), checked.map((item) => item.quantity));
+            update((current) => {
+              let next = current;
+              checked.forEach((item, index) => {
+                next = updateListItem(next, item.id, { paidUnit: (cents[index] ?? 0) / 100, priceUnset: false });
+              });
+              return next;
+            });
+          }}
+        />
+      </label>
       <label className="mt-3 grid gap-1 text-sm font-semibold">
         {t("sheet.salesTax")}
         <input className={fieldClass} inputMode="decimal" value={taxRate} onChange={(event) => setTaxRate(event.target.value)} />
@@ -815,12 +900,13 @@ function CheckoutSheet() {
 
 function ProSheet() {
   const { close } = useSheet();
+  const t = useT();
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-ink/40 md:items-center" onClick={close} role="presentation">
       <div className={sheetPanel} onClick={(event) => event.stopPropagation()}>
         <SubscriptionPanel />
-        <button type="button" className="mt-3 h-11 w-full font-bold text-primary" onClick={close}>
-          ✕
+        <button type="button" className="tap mt-3" onClick={close}>
+          {t("common.close")}
         </button>
       </div>
     </div>

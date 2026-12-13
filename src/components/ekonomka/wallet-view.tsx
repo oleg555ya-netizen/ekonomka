@@ -9,7 +9,7 @@ import { isProActive } from "@/lib/ekonomka/upgrade";
 import { getWalletTab, setWalletTab, subscribeWalletTab, type WalletTab } from "@/lib/ekonomka/nav";
 import { useSheet } from "./sheet-context";
 import { CouponsPanel } from "./coupons";
-import { PageHeader, btnPrimary, toneClass } from "./ui";
+import { PageHeader, btnPrimary, chipOff, chipOn, toneClass } from "./ui";
 
 export function WalletView() {
   const tab = useSyncExternalStore(subscribeWalletTab, getWalletTab, getWalletTab);
@@ -25,7 +25,7 @@ export function WalletView() {
             ["coupons", "wallet.coupons"],
           ] as [WalletTab, string][]
         ).map(([id, label]) => (
-          <button key={id} type="button" className={`min-h-11 rounded-full px-1 text-sm leading-tight font-bold ${tab === id ? "bg-ink text-paper" : ""}`} onClick={() => setWalletTab(id)}>
+          <button key={id} type="button" aria-pressed={tab === id} className={`${tab === id ? chipOn : chipOff} w-full px-1 whitespace-normal`} onClick={() => setWalletTab(id)}>
             {t(label)}
           </button>
         ))}
@@ -54,10 +54,10 @@ function Cards() {
               <p className="text-sm font-bold opacity-80">{name}</p>
               <p className="mt-6 font-display text-2xl tracking-wide">{card.number}</p>
               <div className="mt-4 flex gap-2">
-                <button type="button" className="h-11 flex-1 rounded-full bg-scan font-bold text-ink" onClick={() => open({ id: "card", cardId: card.id })}>
+                <button type="button" className="h-11 flex-1 rounded-full border border-line bg-scan font-bold text-ink active:brightness-95" onClick={() => open({ id: "card", cardId: card.id })}>
                   {t("wallet.show")}
                 </button>
-                <button type="button" className="h-11 rounded-full bg-scan/70 px-3 text-sm font-bold text-ink" onClick={() => update((current) => removeLoyalty(current, card.id))}>
+                <button type="button" className="h-11 rounded-full border border-line bg-paper px-3 text-sm font-bold text-ink active:bg-primary-soft" onClick={() => update((current) => removeLoyalty(current, card.id))}>
                   {t("common.remove")}
                 </button>
               </div>
@@ -88,7 +88,7 @@ function Banks() {
           <p className="mt-4 font-display text-3xl">{card.alias}</p>
           <p className="mt-2 tracking-widest">···· {card.lastFour}</p>
           <p className="mt-3 text-sm font-bold">{t("wallet.spentPeriod", { amount: formatMoney(cardSpend(state, card.id, now), state.settings.currency) })}</p>
-          <button type="button" className="mt-3 h-10 rounded-full bg-scan px-3 text-sm font-bold text-ink" onClick={() => update((current) => removeBank(current, card.id))}>
+          <button type="button" className="mt-3 min-h-11 rounded-full border border-line bg-paper px-3 text-sm font-bold text-ink active:bg-primary-soft" onClick={() => update((current) => removeBank(current, card.id))}>
             {t("common.remove")}
           </button>
         </article>

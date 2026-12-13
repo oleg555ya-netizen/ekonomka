@@ -1,14 +1,33 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { Check, MapPin } from "lucide-react";
 import { GROK_PROVIDERS, authClient, signIn } from "@/lib/auth/client";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
-import { LANGUAGES } from "@/lib/ekonomka/catalog";
+import { REGIONS } from "@/lib/ekonomka/catalog";
 import { useCartShell } from "@/lib/ekonomka/context";
 import { chooseGuestEntry, clearGuestEntry } from "@/lib/ekonomka/entry";
-import { getLanguage, setActiveLanguage, useT } from "@/lib/ekonomka/i18n";
-import { setLanguage } from "@/lib/ekonomka/mutate";
+import { useT } from "@/lib/ekonomka/i18n";
+import { chooseCountry, setLanguage } from "@/lib/ekonomka/mutate";
+import { LanguagePicker, lightChoice } from "@/components/ekonomka/language-select";
 
 export const Route = createFileRoute("/login")({ component: LoginScreen });
+
+function flagEmoji(code: string) {
+  const pair = code.toUpperCase();
+  if (!/^[A-Z]{2}$/.test(pair)) return "";
+  return String.fromCodePoint(...[...pair].map((char) => 0x1f1e6 + char.charCodeAt(0) - 65));
+}
+
+const modeIdle = "min-h-12 rounded-full border border-line bg-card px-4 text-center text-base font-bold leading-tight text-ink";
+const modeOn = "min-h-12 rounded-full border border-primary bg-primary-soft px-4 text-center text-base font-bold leading-tight text-ink";
+
+function FlagBadge({ flag }: { flag: string }) {
+  return (
+    <span className="inline-grid w-10 shrink-0 place-items-center text-base leading-none" aria-hidden>
+      {flag}
+    </span>
+  );
+}
 
 export function LoginScreen() {
   const { user } = useCurrentUserState();
@@ -20,12 +39,45 @@ export function LoginScreen() {
   const [pending, setPending] = useState(false);
   const t = useT();
   const navigate = useNavigate();
-  const { update } = useCartShell();
-  const language = getLanguage();
+  const { update, state } = useCartShell();
+  const [menu, setMenu] = useState<"language" | "region" | null>(null);
+  const languageRoot = useRef<HTMLDivElement>(null);
+  const countries = useMemo(
+    () =>
+      REGIONS.flatMap((region) => region.countries)
+        .filter((country, index, list) => list.findIndex((item) => item.id === country.id) === index)
+        .map((country) => {
+          const key = `country.${country.id}`;
+          const label = t(key);
+          return { ...country, label: label === key ? country.name : label };
+        })
+        .sort((a, b) => a.label.localeCompare(b.label, "en", { sensitivity: "base" })),
+    [t],
+  );
+  const countryId = state?.settings.country ?? "US";
+  const currentCountry = countries.find((item) => item.id === countryId) ?? countries.find((item) => item.id === "US");
 
-  function pickLanguage(id: string) {
-    setActiveLanguage(id);
-    update((current) => setLanguage(current, id));
+  useEffect(() => {
+    if (!menu) return;
+    function onPointer(event: PointerEvent) {
+      const target = event.target;
+      if (target instanceof Node && languageRoot.current?.contains(target)) return;
+      setMenu(null);
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setMenu(null);
+    }
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [menu]);
+
+  function pickCountry(id: string) {
+    update((currentState) => chooseCountry(currentState, id));
+    setMenu(null);
   }
 
   function continueAsGuest() {
@@ -63,17 +115,61 @@ export function LoginScreen() {
       <p className="mt-3 text-base leading-relaxed">{t("login.banner")}</p>
       <h1 className="font-display mt-4 text-4xl">{t("login.title")}</h1>
       <p className="mt-2 text-base leading-relaxed text-muted">{t("login.lead")}</p>
-      <div className="mt-4 flex w-full flex-wrap gap-2" aria-label={t("set.language")}>
-        {LANGUAGES.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={`h-10 shrink-0 rounded-full px-3 text-sm font-bold ${language === item.id ? "bg-ink text-paper" : "bg-card text-ink"}`}
-            onClick={() => pickLanguage(item.id)}
+      <div className="relative mt-4 grid w-full min-w-0 gap-2" ref={languageRoot}>
+        <LanguagePicker
+          id="login-languages"
+          open={menu === "language"}
+          onToggle={() => setMenu((open) => (open === "language" ? null : "language"))}
+          onSelect={(id) => {
+            update((currentState) => setLanguage(currentState, id));
+            setMenu(null);
+          }}
+        />
+        <button
+          type="button"
+          className={lightChoice}
+          aria-expanded={menu === "region"}
+          aria-haspopup="listbox"
+          aria-controls="login-regions"
+          onClick={() => setMenu((open) => (open === "region" ? null : "region"))}
+        >
+          <MapPin className="size-5 shrink-0" aria-hidden />
+          <span className="shrink-0">Region ·</span>
+          <FlagBadge flag={flagEmoji(currentCountry?.id ?? "US")} />
+          <span className="min-w-0 truncate">{currentCountry?.label ?? "United States"}</span>
+          <span className="shrink-0" aria-hidden>
+            {menu === "region" ? "▴" : "▾"}
+          </span>
+        </button>
+        {menu === "region" ? (
+          <ul
+            id="login-regions"
+            role="listbox"
+            aria-label="Region"
+            className="max-h-[min(18rem,45dvh)] w-full overflow-y-auto rounded-2xl border border-line bg-card p-1 shadow-card"
           >
-            {item.native}
-          </button>
-        ))}
+            {countries.map((item) => {
+              const selected = item.id === countryId;
+              return (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    className={`flex min-h-11 w-full items-center justify-between gap-3 rounded-xl px-3 text-left text-base font-bold ${selected ? "bg-primary text-paper" : "text-ink"}`}
+                    onClick={() => pickCountry(item.id)}
+                  >
+                    <span className="flex min-w-0 flex-1 items-center gap-2">
+                      <FlagBadge flag={flagEmoji(item.id)} />
+                      <span className="min-w-0 break-words">{item.label}</span>
+                    </span>
+                    {selected ? <Check className="size-5 shrink-0" aria-hidden /> : <span className="size-5 shrink-0" aria-hidden />}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
       </div>
       {!user ? (
         <button type="button" className="mt-4 h-12 w-full rounded-full bg-ink text-base font-bold text-paper" onClick={continueAsGuest}>
@@ -107,10 +203,10 @@ export function LoginScreen() {
           </div>
           <form className="mt-6 grid gap-3" onSubmit={(event) => void onSubmit(event)}>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <button type="button" className={`min-h-12 rounded-full px-4 text-center text-base font-bold leading-tight ${mode === "in" ? "bg-ink text-paper" : "bg-card"}`} onClick={() => setMode("in")}>
+              <button type="button" className={mode === "in" ? modeOn : modeIdle} onClick={() => setMode("in")}>
                 {t("login.in")}
               </button>
-              <button type="button" className={`min-h-12 rounded-full px-4 text-center text-base font-bold leading-tight ${mode === "up" ? "bg-ink text-paper" : "bg-card"}`} onClick={() => setMode("up")}>
+              <button type="button" className={mode === "up" ? modeOn : modeIdle} onClick={() => setMode("up")}>
                 {t("login.up")}
               </button>
             </div>

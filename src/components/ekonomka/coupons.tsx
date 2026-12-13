@@ -214,7 +214,7 @@ export function CouponsPanel() {
           <button type="button" className="h-11 rounded-full bg-primary px-4 text-base font-bold text-paper" onClick={() => void copyCode(present.code, t("coupon.copied"))}>
             {t("coupon.copy")}
           </button>
-          <button type="button" className="h-11 text-base font-bold text-primary" onClick={() => setPresentId(null)}>
+          <button type="button" className="tap" onClick={() => setPresentId(null)}>
             {t("common.back")}
           </button>
         </section>

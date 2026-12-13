@@ -1,4 +1,4 @@
-import { CATEGORY_SEEDS, defaultBudget, placeFor, storesFor } from "./catalog";
+import { CATEGORY_SEEDS, LANGUAGES, REGIONS, defaultBudget, placeFor, storesFor } from "./catalog";
 import type { AppState, CurrencyCode, Measure, Product, Receipt, RegionCode, SpendId, Unit, UnitSystem } from "./types";
 import { SPEND_IDS } from "./types";
 import { DEFAULT_RADIUS_METERS } from "./upgrade";
@@ -22,7 +22,7 @@ type Template = {
 
 const TEMPLATES: Template[] = [
   { id: "milk", name: "Whole milk", brand: "Daily", body: "210000000001", categoryId: "dairy", unit: "pcs", measure: "volume", unitVolume: 3.785, every: 6, count: 8, lastDaysAgo: 2, qty: 1, usd: 3.49 },
-  { id: "eggs", name: "Eggs, 12 count", brand: "Nest", body: "210000000002", categoryId: "dairy", unit: "pcs", measure: "count", unitVolume: 12, every: 12, count: 6, lastDaysAgo: 10, qty: 1, usd: 3.89 },
+  { id: "eggs", name: "Eggs", brand: "Nest", body: "210000000002", categoryId: "dairy", unit: "pcs", measure: "count", unitVolume: 1, every: 12, count: 6, lastDaysAgo: 10, qty: 1, usd: 3.89 },
   { id: "coffee", name: "Ground coffee", brand: "Harbor", body: "210000000003", categoryId: "pantry", unit: "pcs", measure: "mass", unitVolume: 0.34, every: 18, count: 5, lastDaysAgo: 20, qty: 1, usd: 8.49, regularUsd: 11.49 },
   { id: "bread", name: "Sourdough loaf", brand: "Oven", body: "210000000004", categoryId: "bakery", unit: "pcs", measure: "mass", unitVolume: 0.68, every: 4, count: 8, lastDaysAgo: 1, qty: 1, usd: 3.29 },
   { id: "bananas", name: "Bananas", brand: "Market", body: "210000000005", categoryId: "produce", unit: "kg", measure: "mass", unitVolume: 1, every: 7, count: 7, lastDaysAgo: 8, qty: 1.1, usd: 1.39 },
@@ -143,6 +143,7 @@ export function buildSeed(options: SeedOptions = {}): AppState {
       spendVisible: visible,
       householdView: false,
       anchor: null,
+      lastFix: null,
       placeName: place.city,
       notify: true,
       lowThreshold: 0.75,
@@ -198,6 +199,38 @@ export function buildSeed(options: SeedOptions = {}): AppState {
     coupons: [],
   };
   return state;
+}
+
+function countryRecord(id: string) {
+  for (const region of REGIONS) {
+    const country = region.countries.find((item) => item.id === id);
+    if (country) return { country, region };
+  }
+  return null;
+}
+
+/** Browser locale, used only when this device has no saved household yet. */
+export function buildFirstLaunch(): AppState {
+  const tag = typeof navigator === "undefined" ? "en" : navigator.language || "en";
+  const [rawLang, rawRegion] = tag.split("-");
+  const lang = rawLang?.toLowerCase() === "no" ? "nb" : rawLang?.toLowerCase() || "en";
+  const regionCode = rawRegion?.toUpperCase();
+  const language = lang === "en" && regionCode === "US" ? "en-US" : lang === "en" && regionCode === "CA" ? "en-CA" : LANGUAGES.some((item) => item.id === lang) ? lang : "en";
+  const hinted = regionCode && countryRecord(regionCode) ? regionCode : language === "en-US" ? "US" : language === "en-CA" ? "CA" : language === "uk" ? "UA" : language === "en" ? "GB" : "";
+  const fromLanguage = hinted
+    ? null
+    : REGIONS.flatMap((region) => region.countries).find((country) => (country as { language?: string }).language === language);
+  const picked = countryRecord(hinted || fromLanguage?.id || "US") ?? countryRecord("US")!;
+  const seeded = buildSeed({
+    language,
+    region: picked.region.id,
+    country: picked.country.id,
+    currency: picked.country.currency,
+    unitSystem: picked.region.unitSystem,
+    fresh: true,
+    onboarded: false,
+  });
+  return { ...seeded, settings: { ...seeded.settings, currencyChosen: false } };
 }
 
 export function blankState(): AppState {

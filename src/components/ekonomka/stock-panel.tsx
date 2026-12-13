@@ -6,7 +6,7 @@ import { useT } from "@/lib/ekonomka/i18n";
 import { forecastFor } from "@/lib/ekonomka/predict";
 import { canUse } from "@/lib/ekonomka/upgrade";
 import type { StockStatus } from "@/lib/ekonomka/types";
-import { StatusPill, StoreMark } from "./ui";
+import { StatusPill, StoreMark, chipOff, chipOn } from "./ui";
 
 export function StockPanel() {
   const { state } = useCart();
@@ -28,7 +28,7 @@ export function StockPanel() {
       <input className="h-12 rounded-2xl border border-line bg-card px-3 text-base" placeholder={t("wallet.search")} value={query} onChange={(event) => setQuery(event.target.value)} />
       <div className="flex gap-2 overflow-x-auto">
         {(["all", "running_low", "empty", "in_stock", "untracked"] as const).map((item) => (
-          <button key={item} type="button" className={`h-11 shrink-0 rounded-full px-3 text-base font-bold ${filter === item ? "bg-ink text-paper" : "bg-card"}`} onClick={() => setFilter(item)}>
+          <button key={item} type="button" className={`${filter === item ? chipOn : chipOff} shrink-0`} aria-pressed={filter === item} onClick={() => setFilter(item)}>
             {item === "all" ? t("common.all") : item === "running_low" ? t("wallet.running") : item === "empty" ? t("wallet.buy") : item === "in_stock" ? t("wallet.inStock") : t("wallet.off")}
           </button>
         ))}
@@ -40,7 +40,7 @@ export function StockPanel() {
               <StoreMark name={productLabel(product, t)} tone="mist" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-bold">{productLabel(product, t)}</span>
-                <span className="text-sm text-muted">{forecast?.coldStart ? t("wallet.estimated") : t("wallet.purchases", { count: forecast?.purchaseCount ?? 0 })}</span>
+                <span className="block text-sm leading-snug text-muted">{forecast?.coldStart || forecast?.status === "insufficient" ? t("status.insufficient") : t("wallet.purchases", { count: forecast?.purchaseCount ?? 0 })}</span>
               </span>
               {forecast && product.categoryId === "pet" && !canUse(state, "petForecast") ? (
                 <span className="text-sm font-bold text-primary">{t("pro.locked")}</span>

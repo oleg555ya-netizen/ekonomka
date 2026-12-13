@@ -3,9 +3,14 @@ import { extraMessages } from "./i18n-extra";
 import { specMessages } from "./i18n-spec";
 import { billingMessages } from "./i18n-billing";
 import { catalogMessages } from "./quick-catalog";
+import { EUROPE_LOCALES } from "./europe";
+import { cityNamePatch } from "./city-names";
+import { countryNamePatch, europeLanguagePacks } from "./i18n-europe";
 
 export const LOCALES: Record<string, string> = {
-  en: "en-US",
+  en: "en-GB",
+  "en-US": "en-US",
+  "en-CA": "en-CA",
   uk: "uk-UA",
   ru: "ru-RU",
   de: "de-DE",
@@ -15,6 +20,7 @@ export const LOCALES: Record<string, string> = {
   it: "it-IT",
   cs: "cs-CZ",
   nl: "nl-NL",
+  ...EUROPE_LOCALES,
 };
 
 const en: Record<string, string> = {
@@ -92,6 +98,8 @@ const en: Record<string, string> = {
   "home.cartHint": "Planned in the cart",
   "home.days": "{count} days left · about {amount} a day",
   "home.day": "{count} day left · about {amount} a day",
+  "home.perDay": "about {amount} a day",
+  "home.lowInCart": "Running low, already in the cart",
   "home.savedTitle": "Saved on deals this period",
   "home.runningLow": "Running low",
   "home.pantry": "Pantry",
@@ -115,6 +123,11 @@ const en: Record<string, string> = {
   "list.checkAll": "Check all",
   "list.uncheckAll": "Uncheck all",
   "list.finish": "Finish purchase",
+  "list.toStore": "To the store (confirm purchase)",
+  "list.frequent": "Frequent items",
+  "list.bySections": "By section",
+  "list.pickBought": "Mark what you are buying.",
+  "sheet.linePrice": "Price",
   "list.unsetCount": "{count} without a price",
   "cal.span.1": "1 month",
   "cal.span.3": "3 months",
@@ -137,6 +150,30 @@ const en: Record<string, string> = {
   "list.viewCategory": "By category",
   "list.viewStore": "By store",
   "list.now": "In my cart now",
+  "cart.scanBill": "Scan a bill",
+  "cart.billDate": "Date",
+  "cart.billNote": "Note",
+  "cart.billVendor": "Shop or provider",
+  "cart.billName": "Name",
+  "cart.billAmount": "Amount",
+  "cart.billQty": "Quantity",
+  "cart.billAdd": "Add line",
+  "cart.billConfirm": "Save expense",
+  "cart.billNeed": "Enter a name and an amount above zero.",
+  "cart.billSaved": "Expense saved",
+  "cart.billDraft": "Draft only. The budget is unchanged.",
+  "cart.billPlan": "Added to the cart. Tick the line, then finish the purchase.",
+  "cart.groceriesHint": "Groceries stay a shopping list until you finish the purchase.",
+  "ins.periodFact": "This period",
+  "ins.nowFact": "Right now",
+  "ins.backOverview": "Back to overview",
+  "ins.noEntries": "No confirmed expenses yet.",
+  "ins.categoryFact": "This category",
+  "ins.showAllCats": "Show all categories",
+  "ins.hideZeroCats": "Hide empty categories",
+  "list.spendGroups": "Spending categories",
+  "deals.refresh": "Update",
+  "deals.pickCity": "City",
   "list.noPrice": "no price",
   "quick.search": "Search",
   "quick.custom": "Add “{name}”",
@@ -162,7 +199,7 @@ const en: Record<string, string> = {
   "deals.best": "Best price in 6 months",
   "deals.pricey": "Higher per {unit} than usual",
   "deals.partner": "Partner link",
-  "deals.book": "Price book",
+  "deals.book": "Price history",
   "deals.locate": "Use my location",
   "deals.mine": "My products",
   "deals.allShops": "All shops",
@@ -176,12 +213,12 @@ const en: Record<string, string> = {
   "deals.noneRadius": "No shops inside this radius. Widen the slider or switch the filter.",
   "deals.reset": "Reset to {city}",
   "deals.added": "Added to cart",
-  "deals.noGeo": "Location isn’t available here.",
+  "deals.noGeo": "Location isn’t available here. The map uses your last saved place or your chosen city.",
   "deals.centered": "Map centered on you",
-  "deals.denied": "Location stayed off. The map is still centered on the sample city.",
-  "deals.geoInsecure": "This page is not a secure address, so the browser will not share your location. The map stays on your current city.",
-  "deals.geoTimeout": "Finding you took too long. The map stays on your current city.",
-  "deals.geoUnavailable": "Your location is unavailable right now. The map stays on your current city.",
+  "deals.denied": "Location stayed off. The map uses your last saved place or your chosen city.",
+  "deals.geoInsecure": "This address is not secure, so the browser will not share your location. Choose a city below.",
+  "deals.geoTimeout": "Finding you took too long. The map uses your last saved place or your chosen city.",
+  "deals.geoUnavailable": "Your location is unavailable right now. The map uses your last saved place or your chosen city.",
   "deals.geoNeedConsent": "Location stays off until you allow geolocation under Privacy.",
   "deals.locating": "Finding you…",
   "wallet.kicker": "Wallet",
@@ -245,7 +282,7 @@ const en: Record<string, string> = {
   "product.used": "{pct}% of the last pack used · about {days} {dayword} left",
   "product.lastUnit": "Last unit price {price} / {per}",
   "product.pricey": "Higher per unit than your usual price",
-  "product.book": "Price book",
+  "product.book": "Price history",
   "product.needMore": "Buy this again to draw the price line.",
   "product.add": "Add to cart",
   "product.stop": "Stop tracking",
@@ -339,7 +376,7 @@ const en: Record<string, string> = {
   "sheet.savedPurchase": "Purchase saved",
   "sheet.scanTitle": "Scan a barcode or QR",
   "sheet.qrReceipt": "Receipt from QR",
-  "sheet.receiptTotal": "Receipt",
+  "sheet.receiptTotal": "Receipt total",
   "sheet.cameraOff": "Camera is off or blocked. Use a sample code or type the number.",
   "sheet.barcode": "Barcode",
   "sheet.typeCode": "Or type a code",
@@ -389,7 +426,7 @@ const en: Record<string, string> = {
   "status.running_low": "Running low",
   "status.empty": "Time to buy",
   "status.untracked": "Not tracked",
-  "status.insufficient": "Need another buy",
+  "status.insufficient": "Not enough purchase history",
   "day.one": "day",
   "day.many": "days",
   "cat.dairy": "Dairy",
@@ -411,6 +448,7 @@ const en: Record<string, string> = {
   "storeCat.market": "Market",
   "storeCat.other": "Other",
   "unit.pcs": "pcs",
+  "unit.pack": "pack",
   "unit.kg": "kg",
   "unit.g": "g",
   "unit.l": "l",
@@ -538,6 +576,8 @@ const uk: Record<string, string> = {
   "home.cartHint": "Заплановано в кошику",
   "home.days": "Лишилось {count} дн. · близько {amount} на день",
   "home.day": "Лишився {count} день · близько {amount} на день",
+  "home.perDay": "близько {amount} на день",
+  "home.lowInCart": "Те, що закінчується, уже в кошику",
   "home.savedTitle": "Зекономлено на знижках за період",
   "home.runningLow": "Скоро закінчиться",
   "home.pantry": "Запаси",
@@ -561,6 +601,11 @@ const uk: Record<string, string> = {
   "list.checkAll": "Позначити всі",
   "list.uncheckAll": "Зняти всі",
   "list.finish": "Завершити покупку",
+  "list.toStore": "До магазину (підтвердити покупку)",
+  "list.frequent": "Часті товари",
+  "list.bySections": "За розділами",
+  "list.pickBought": "Позначте те, що купуєте.",
+  "sheet.linePrice": "Ціна",
   "list.unsetCount": "{count} без ціни",
   "cal.span.1": "1 місяць",
   "cal.span.3": "3 місяці",
@@ -583,6 +628,30 @@ const uk: Record<string, string> = {
   "list.viewCategory": "За категорією",
   "list.viewStore": "За магазином",
   "list.now": "У моєму кошику зараз",
+  "cart.scanBill": "Сканувати рахунок",
+  "cart.billDate": "Дата",
+  "cart.billNote": "Нотатка",
+  "cart.billVendor": "Магазин або постачальник",
+  "cart.billName": "Назва",
+  "cart.billAmount": "Сума",
+  "cart.billQty": "Кількість",
+  "cart.billAdd": "Додати рядок",
+  "cart.billConfirm": "Зберегти витрату",
+  "cart.billNeed": "Вкажіть назву і суму більшу за нуль.",
+  "cart.billSaved": "Витрату збережено",
+  "cart.billDraft": "Чернетка. Бюджет не змінено.",
+  "cart.billPlan": "Додано в кошик. Позначте рядок і завершіть покупку.",
+  "cart.groceriesHint": "Продукти лишаються списком, поки ви не завершите покупку.",
+  "ins.periodFact": "За цей період",
+  "ins.nowFact": "Зараз",
+  "ins.backOverview": "До огляду",
+  "ins.noEntries": "Підтверджених витрат ще немає.",
+  "ins.categoryFact": "Ця категорія",
+  "ins.showAllCats": "Показати всі категорії",
+  "ins.hideZeroCats": "Сховати порожні",
+  "list.spendGroups": "Категорії витрат",
+  "deals.refresh": "Оновити",
+  "deals.pickCity": "Місто",
   "list.noPrice": "без ціни",
   "quick.search": "Пошук",
   "quick.custom": "Додати «{name}»",
@@ -601,14 +670,14 @@ const uk: Record<string, string> = {
   "quick.cat.family": "Діти й тварини",
   "deals.kicker": "Радар",
   "deals.title": "Знижки",
-  "deals.list": "Список",
+  "deals.list": "Список знижок",
   "deals.forMe": "Для мене",
   "deals.allNearby": "Усі магазини поруч",
   "deals.fallback": "Поки нічого не збігається із запасами — ось поточні пропозиції.",
   "deals.best": "Найкраща ціна за 6 місяців",
   "deals.pricey": "Дорожче за звичайне за {unit}",
   "deals.partner": "Партнерське посилання",
-  "deals.book": "Книга цін",
+  "deals.book": "Історія цін",
   "deals.locate": "Моє місце",
   "deals.mine": "Мої товари",
   "deals.allShops": "Усі магазини",
@@ -622,12 +691,12 @@ const uk: Record<string, string> = {
   "deals.noneRadius": "У цьому радіусі немає магазинів. Розширте повзунок або змініть фільтр.",
   "deals.reset": "Скинути на {city}",
   "deals.added": "Додано в кошик",
-  "deals.noGeo": "Геолокація тут недоступна.",
+  "deals.noGeo": "Геолокація тут недоступна. Мапа використовує останнє збережене місце або вибране місто.",
   "deals.centered": "Мапу центровано на вас",
-  "deals.denied": "Геолокацію вимкнено. Мапа лишається на зразковому місті.",
-  "deals.geoInsecure": "Сторінка не на захищеній адресі, тож браузер не віддасть місце. Мапа лишається на поточному місті.",
-  "deals.geoTimeout": "Не вдалося вчасно визначити місце. Мапа лишається на поточному місті.",
-  "deals.geoUnavailable": "Зараз місце недоступне. Мапа лишається на поточному місті.",
+  "deals.denied": "Геолокацію вимкнено. Мапа використовує останнє збережене місце або вибране місто.",
+  "deals.geoInsecure": "Адреса не захищена, тож браузер не віддасть місце. Виберіть місто нижче.",
+  "deals.geoTimeout": "Не вдалося вчасно визначити місце. Мапа використовує останнє збережене місце або вибране місто.",
+  "deals.geoUnavailable": "Зараз місце недоступне. Мапа використовує останнє збережене місце або вибране місто.",
   "deals.geoNeedConsent": "Геолокація вимкнена, доки ви не дозволите її в конфіденційності.",
   "deals.locating": "Шукаю вас…",
   "wallet.kicker": "Гаманець",
@@ -691,7 +760,7 @@ const uk: Record<string, string> = {
   "product.used": "Використано {pct}% останньої пачки · лишилось близько {days} {dayword}",
   "product.lastUnit": "Остання ціна за одиницю {price} / {per}",
   "product.pricey": "Дорожче за вашу звичайну ціну за одиницю",
-  "product.book": "Книга цін",
+  "product.book": "Історія цін",
   "product.needMore": "Купіть ще раз, щоб намалювати лінію ціни.",
   "product.add": "У кошик",
   "product.stop": "Не відстежувати",
@@ -785,7 +854,7 @@ const uk: Record<string, string> = {
   "sheet.savedPurchase": "Покупку збережено",
   "sheet.scanTitle": "Сканувати штрихкод або QR",
   "sheet.qrReceipt": "Чек із QR",
-  "sheet.receiptTotal": "Чек",
+  "sheet.receiptTotal": "Сума чека",
   "sheet.cameraOff": "Камеру вимкнено або заблоковано. Візьміть зразок або введіть номер.",
   "sheet.barcode": "Штрихкод",
   "sheet.typeCode": "Або введіть код",
@@ -835,7 +904,7 @@ const uk: Record<string, string> = {
   "status.running_low": "Скоро закінчиться",
   "status.empty": "Пора купити",
   "status.untracked": "Не відстежується",
-  "status.insufficient": "Потрібна ще покупка",
+  "status.insufficient": "Недостатньо історії покупок",
   "day.one": "день",
   "day.many": "дн.",
   "cat.dairy": "Молочне",
@@ -857,6 +926,7 @@ const uk: Record<string, string> = {
   "storeCat.market": "Ринок",
   "storeCat.other": "Інше",
   "unit.pcs": "шт",
+  "unit.pack": "упак",
   "unit.kg": "кг",
   "unit.g": "г",
   "unit.l": "л",
@@ -910,7 +980,7 @@ const uk: Record<string, string> = {
 };
 
 const extraPatch: Record<string, Record<string, string>> = {
-  ru: { "common.ad": "Реклама", "home.closes": "Период закрывается сегодня", "home.nothingLow": "Ничего не заканчивается.", "cal.carry": "Переносить неиспользованное", "cal.on": "Вкл.", "cal.off": "Выкл.", "sheet.typeCode": "Или введите код", "sheet.backCart": "Назад в корзину", "sheet.bankCard": "Банковская карта", "sheet.receipt": "Внести в чек", "barcode.code": "Код {format}", "barcode.linear": "Штрихкод {format}", "barcode.standin": "Показано как QR, потому что браузер не рисует {format}. Номер ниже точный.", "error.title": "Что-то пошло не так", "error.fallback": "Произошла неожиданная ошибка. Попробуйте обновить страницу.", "sync.local": "на этом устройстве", "sync.saved": "сохранено", "sync.offline": "офлайн" },
+  ru: { "deals.list": "Список акций", "common.ad": "Реклама", "home.closes": "Период закрывается сегодня", "home.nothingLow": "Ничего не заканчивается.", "cal.carry": "Переносить неиспользованное", "cal.on": "Вкл.", "cal.off": "Выкл.", "sheet.typeCode": "Или введите код", "sheet.backCart": "Назад в корзину", "sheet.bankCard": "Банковская карта", "sheet.receipt": "Внести в чек", "barcode.code": "Код {format}", "barcode.linear": "Штрихкод {format}", "barcode.standin": "Показано как QR, потому что браузер не рисует {format}. Номер ниже точный.", "error.title": "Что-то пошло не так", "error.fallback": "Произошла неожиданная ошибка. Попробуйте обновить страницу.", "sync.local": "на этом устройстве", "sync.saved": "сохранено", "sync.offline": "офлайн" },
   de: { "common.ad": "Anzeige", "home.closes": "Der Zeitraum endet heute", "home.nothingLow": "Nichts geht zur Neige.", "cal.carry": "Rest ins nächste Zeitraum übernehmen", "cal.on": "An", "cal.off": "Aus", "sheet.typeCode": "Oder Code eingeben", "sheet.backCart": "Zurück zum Warenkorb", "sheet.bankCard": "Bankkarte", "sheet.receipt": "Auf den Beleg setzen", "barcode.code": "{format}-Code", "barcode.linear": "{format}-Strichcode", "barcode.standin": "Als QR gezeigt, weil dieser Browser {format} nicht zeichnet. Die Zahl darunter ist exakt.", "error.title": "Etwas ist schiefgelaufen", "error.fallback": "Ein unerwarteter Fehler ist aufgetreten. Laden Sie die Seite neu.", "sync.local": "auf diesem Gerät", "sync.saved": "gespeichert", "sync.offline": "offline" },
   pl: { "common.ad": "Reklama", "home.closes": "Okres kończy się dziś", "home.nothingLow": "Nic się nie kończy.", "cal.carry": "Przenieś niewydane pieniądze", "cal.on": "Wł.", "cal.off": "Wył.", "sheet.typeCode": "Albo wpisz kod", "sheet.backCart": "Wróć do koszyka", "sheet.bankCard": "Karta bankowa", "sheet.receipt": "Dodaj do paragonu", "barcode.code": "Kod {format}", "barcode.linear": "Kod kreskowy {format}", "barcode.standin": "Pokazane jako QR, bo ta przeglądarka nie rysuje {format}. Numer poniżej jest dokładny.", "error.title": "Coś poszło nie tak", "error.fallback": "Wystąpił nieoczekiwany błąd. Odśwież stronę.", "sync.local": "na tym urządzeniu", "sync.saved": "zapisano", "sync.offline": "offline" },
   fr: { "common.ad": "Pub", "home.closes": "La période se termine aujourd’hui", "home.nothingLow": "Rien ne s’épuise.", "cal.carry": "Reporter l’argent non dépensé", "cal.on": "Oui", "cal.off": "Non", "sheet.typeCode": "Ou saisir un code", "sheet.backCart": "Retour au panier", "sheet.bankCard": "Carte bancaire", "sheet.receipt": "Mettre sur un ticket", "barcode.code": "Code {format}", "barcode.linear": "Code-barres {format}", "barcode.standin": "Affiché en QR, car ce navigateur ne dessine pas le {format}. Le numéro dessous est exact.", "error.title": "Un problème est survenu", "error.fallback": "Une erreur inattendue s’est produite. Rechargez la page.", "sync.local": "sur cet appareil", "sync.saved": "enregistré", "sync.offline": "hors ligne" },
@@ -919,15 +989,24 @@ const extraPatch: Record<string, Record<string, string>> = {
   cs: { "common.ad": "Reklama", "home.closes": "Období končí dnes", "home.nothingLow": "Nic nedochází.", "cal.carry": "Převést neutracené peníze", "cal.on": "Zap.", "cal.off": "Vyp.", "sheet.typeCode": "Nebo zadejte kód", "sheet.backCart": "Zpět do košíku", "sheet.bankCard": "Bankovní karta", "sheet.receipt": "Dát na účtenku", "barcode.code": "Kód {format}", "barcode.linear": "Čárový kód {format}", "barcode.standin": "Zobrazeno jako QR, protože tento prohlížeč nekreslí {format}. Číslo níže je přesné.", "error.title": "Něco se pokazilo", "error.fallback": "Došlo k neočekávané chybě. Obnovte stránku.", "sync.local": "na tomto zařízení", "sync.saved": "uloženo", "sync.offline": "offline" },
   nl: { "common.ad": "Advertentie", "home.closes": "De periode sluit vandaag", "home.nothingLow": "Er raakt niets op.", "cal.carry": "Ongebruikt geld meenemen", "cal.on": "Aan", "cal.off": "Uit", "sheet.typeCode": "Of typ een code", "sheet.backCart": "Terug naar de mand", "sheet.bankCard": "Bankkaart", "sheet.receipt": "Op de bon zetten", "barcode.code": "{format}-code", "barcode.linear": "{format}-streepjescode", "barcode.standin": "Getoond als QR omdat deze browser {format} niet tekent. Het nummer eronder klopt.", "error.title": "Er ging iets mis", "error.fallback": "Er is een onverwachte fout opgetreden. Vernieuw de pagina.", "sync.local": "op dit apparaat", "sync.saved": "opgeslagen", "sync.offline": "offline" } };
 
+const enMerged = { ...en, ...specMessages.en, ...billingMessages.en, ...catalogMessages("en"), ...countryNamePatch.en, ...cityNamePatch.en };
+const ukMerged = { ...uk, ...specMessages.uk, ...billingMessages.uk, ...catalogMessages("uk"), ...countryNamePatch.uk, ...cityNamePatch.uk };
+
 export const messages: Record<string, Record<string, string>> = {
-  en: { ...en, ...specMessages.en, ...billingMessages.en, ...catalogMessages("en") },
-  uk: { ...uk, ...specMessages.uk, ...billingMessages.uk, ...catalogMessages("uk") },
+  en: enMerged,
+  "en-US": enMerged,
+  "en-CA": enMerged,
+  uk: ukMerged,
   ...Object.fromEntries(
     Object.entries(extraMessages).map(([lang, table]) => [
       lang,
-      { ...table, ...(extraPatch[lang] ?? {}), ...(specMessages[lang] ?? {}), ...(billingMessages[lang] ?? {}), ...catalogMessages(lang) },
+      { ...table, ...(extraPatch[lang] ?? {}), ...(specMessages[lang] ?? {}), ...(billingMessages[lang] ?? {}), ...catalogMessages(lang), ...(countryNamePatch[lang] ?? {}), ...(cityNamePatch[lang] ?? {}) },
     ]),
-  ) };
+  ),
+  ...Object.fromEntries(
+    Object.entries(europeLanguagePacks).map(([lang, pack]) => [lang, { ...enMerged, ...pack }]),
+  ),
+};
 
 let current = "en";
 const subs = new Set<() => void>();
@@ -946,7 +1025,7 @@ function known(lang: string) {
 
 export function adoptLanguage(lang: string) {
   current = known(lang);
-  if (typeof document !== "undefined") document.documentElement.lang = current;
+  if (typeof document !== "undefined") document.documentElement.lang = LOCALES[current] ?? current;
 }
 
 export function setActiveLanguage(lang: string) {
@@ -961,8 +1040,8 @@ function subscribe(fn: () => void) {
 }
 
 export function translate(lang: string, key: string, vars?: Record<string, string | number>) {
-  const table = messages[known(lang)] ?? en;
-  let text = table[key] ?? en[key] ?? key;
+  const table = messages[known(lang)] ?? messages.en;
+  let text = table[key] ?? messages.en[key] ?? en[key] ?? key;
   if (vars) {
     for (const [name, value] of Object.entries(vars)) text = text.replaceAll(`{${name}}`, String(value));
   }
@@ -972,6 +1051,12 @@ export function translate(lang: string, key: string, vars?: Record<string, strin
 export function useT() {
   const lang = useSyncExternalStore(subscribe, getLanguage, getLanguage);
   return (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+}
+
+export function localizeCity(name: string, lang = current) {
+  const key = `city.${name}`;
+  const text = translate(lang, key);
+  return text === key ? name : text;
 }
 
 export function dayWord(count: number, t: (key: string) => string) {

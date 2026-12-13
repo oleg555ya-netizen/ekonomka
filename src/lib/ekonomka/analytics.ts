@@ -1,8 +1,9 @@
-import { AFFILIATES, locateStores, placeFor, regionById } from "./catalog";
-import { clamp, fromCents, lineCents, round2, toCents } from "./ids";
+import { AFFILIATES, displayCity, locateStores, placeFor, regionById } from "./catalog";
+import { clamp, fromCents, lineCents, normalizeName, round2, toCents } from "./ids";
 import {
   daysInclusive,
   fromUsd,
+  startOfDay,
   haversineKm,
   inPeriod,
   receiptAmountToBase,
@@ -78,10 +79,11 @@ function periodFlow(state: AppState, start: Date, end: Date, mode: "live" | "clo
 }
 
 export function budgetSnapshot(state: AppState, now: number): BudgetSnapshot {
-  const moment = new Date(now);
+  const today = startOfDay(new Date(now));
   const { start, end, factor } = budgetWindow(state, now);
   const daysTotal = Math.max(1, daysInclusive(start, end));
-  const daysLeft = moment.getTime() > end.getTime() ? 1 : Math.max(1, daysInclusive(moment < start ? start : moment, end));
+  const from = today.getTime() < startOfDay(start).getTime() ? startOfDay(start) : today;
+  const daysLeft = from.getTime() > startOfDay(end).getTime() ? 1 : Math.max(1, daysInclusive(from, end));
   const { spent, income } = periodFlow(state, start, end, "live");
   const base = fromCents(Math.round(toCents(state.settings.monthlyBudget) * factor));
   const rollover = fromCents(state.settings.rolloverEnabled ? toCents(state.settings.rolloverIn) : 0);
@@ -366,9 +368,28 @@ export function dealScore(state: AppState, deal: Deal, now: number) {
   return score;
 }
 
+export function onShoppingList(state: AppState, productId: string) {
+  const product = state.products.find((item) => item.id === productId);
+  const name = product ? normalizeName(product.name) : "";
+  return state.list.some((item) => {
+    if (item.productId === productId) return true;
+    if (product?.catalogId && (item.catalogId === product.catalogId || item.productId === product.catalogId)) return true;
+    if (name && item.customName && normalizeName(item.customName) === name) return true;
+    return false;
+  });
+}
+
 export function mapCenter(state: AppState) {
-  if (state.settings.anchor) return { ...state.settings.anchor, city: state.settings.placeName };
-  return placeFor(state.settings.country);
+  const fix = state.settings.lastFix;
+  const country = state.settings.country;
+  const saved = fix && fix.country === country && Number.isFinite(fix.lat) && Number.isFinite(fix.lng)
+    ? { lat: fix.lat, lng: fix.lng }
+    : null;
+  const coords = state.settings.anchor ?? saved;
+  const city = displayCity(country, saved?.lat != null ? fix?.placeName || state.settings.placeName : state.settings.placeName, coords);
+  if (state.settings.anchor) return { ...state.settings.anchor, city };
+  if (saved) return { ...saved, city };
+  return { ...placeFor(country), city };
 }
 
 export function storesOnMap(state: AppState) {

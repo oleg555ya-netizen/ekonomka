@@ -4,6 +4,7 @@ import { setBudgetRange, setBudgetSpan, setRolloverEnabled, setStartDay } from "
 import { dayKey, daysInMonth, formatFullDate, formatMoney, inPeriod, receiptAmountToBase, resolveBudgetWindow, startOfDay } from "@/lib/ekonomka/money";
 import { receiptPaid, receiptSaved } from "@/lib/ekonomka/analytics";
 import { activeLocale, useT } from "@/lib/ekonomka/i18n";
+import { chipOff, chipOn } from "./ui";
 
 function prettyDay(key: string, region: Parameters<typeof formatFullDate>[1]) {
   const [year, month, day] = key.split("-").map(Number);
@@ -63,7 +64,7 @@ export function PeriodPanel({ editable = false }: { editable?: boolean }) {
           <button
             key={span}
             type="button"
-            className={`min-h-11 rounded-full px-3 text-sm font-bold ${state.settings.budgetSpan === span ? "bg-primary text-paper" : "bg-card"}`}
+            className={state.settings.budgetSpan === span ? chipOn : chipOff}
             onClick={() => update((current) => setBudgetSpan(current, span))}
           >
             {t(`cal.span.${span}`)}
@@ -140,7 +141,7 @@ export function PeriodPanel({ editable = false }: { editable?: boolean }) {
                 key={day}
                 type="button"
                 onClick={() => update((current) => setStartDay(current, day))}
-                className={`h-10 rounded-xl text-sm font-bold ${day === state.settings.budgetStartDay ? "bg-primary text-paper" : "bg-card"}`}
+                className={`h-11 rounded-xl border text-sm font-bold ${day === state.settings.budgetStartDay ? "border-primary bg-primary text-paper" : "border-primary bg-primary-soft text-ink"}`}
               >
                 {day}
               </button>
@@ -150,7 +151,7 @@ export function PeriodPanel({ editable = false }: { editable?: boolean }) {
           <button
             type="button"
             onClick={() => update((current) => setRolloverEnabled(current, !current.settings.rolloverEnabled))}
-            className="flex h-12 items-center justify-between rounded-2xl bg-card px-3 font-bold"
+            className="flex min-h-12 items-center justify-between gap-2 rounded-2xl border border-primary bg-primary-soft px-3 text-left font-bold text-ink"
           >
             {t("cal.carry")}
             <span className={state.settings.rolloverEnabled ? "text-primary" : "text-muted"}>{state.settings.rolloverEnabled ? t("cal.on") : t("cal.off")}</span>

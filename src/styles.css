@@ -5,11 +5,15 @@
   --color-paper: #f6f1e7;
   --color-card: #fffdf9;
   --color-ink: #16324f;
-  --color-muted: #5c6b7a;
+  --color-muted: #3e5163;
+  --text-xs: 0.875rem;
+  --text-xs--line-height: 1.4;
+  --text-sm: 1rem;
+  --text-sm--line-height: 1.45;
   --color-line: #e6dccb;
   --color-primary: #1a6b72;
   --color-primary-soft: #e4f2f1;
-  --color-accent: #d4652f;
+  --color-accent: #9a3d16;
   --color-accent-soft: #fbe8dc;
   --color-alert: #9d2c2c;
   --color-alert-soft: #f8e4e1;
@@ -52,6 +56,10 @@
     cursor: pointer;
     touch-action: manipulation;
   }
+  main {
+    min-width: 0;
+    max-width: 100%;
+  }
   :focus-visible {
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
@@ -83,6 +91,44 @@
     overscroll-behavior-y: contain;
     -webkit-overflow-scrolling: touch;
     touch-action: pan-y;
+  }
+  .tap {
+    display: inline-flex;
+    max-width: 100%;
+    min-height: 2.75rem;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+    border: 1px solid #8fb8b4;
+    border-radius: 9999px;
+    background: var(--color-primary-soft);
+    padding: 0.4rem 0.9rem;
+    color: var(--color-ink);
+    font-size: 1rem;
+    font-weight: 700;
+    line-height: 1.25;
+    text-align: center;
+    white-space: normal;
+    box-shadow: 0 0 0 1px rgba(22, 50, 79, 0.04);
+  }
+  .tap:hover {
+    background: var(--color-primary-soft);
+  }
+  .tap:active {
+    background: var(--color-primary-soft);
+    transform: translateY(1px);
+  }
+  .tap:disabled {
+    opacity: 0.55;
+  }
+  button.h-9,
+  a.h-9,
+  button.h-10,
+  a.h-10,
+  select.h-8,
+  select.h-9 {
+    height: auto;
+    min-height: 2.75rem;
   }
 }
 

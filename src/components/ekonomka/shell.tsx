@@ -6,6 +6,7 @@ import { hasGuestEntry, subscribeGuest } from "@/lib/ekonomka/entry";
 import { LoginScreen } from "@/routes/login";
 import { ChartColumn, House, Plus, ShoppingCart, Wallet } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { setCartPane } from "@/lib/ekonomka/nav";
 import { useCartShell } from "@/lib/ekonomka/context";
 import { useT } from "@/lib/ekonomka/i18n";
 import { ConsentPrompt } from "./consent-prompt";
@@ -65,8 +66,9 @@ function Frame({ children }: { children: ReactNode }) {
                   <Link
                     key={tab.to}
                     to={tab.to}
+                    onClick={() => { if (tab.to === "/list") setCartPane("list"); }}
                     aria-current={on ? "page" : undefined}
-                    className={cn("flex min-h-12 flex-col items-center justify-center gap-0.5 text-xs font-bold", on ? "text-primary" : "text-muted")}
+                    className={cn("flex min-h-[4.75rem] flex-col items-center justify-center gap-1 px-0.5 text-center text-xs leading-snug font-bold break-words", on ? "text-primary" : "text-ink")}
                   >
                     <Icon className="size-5" strokeWidth={on ? 2.4 : 1.8} />
                     {t(tab.label)}
@@ -92,7 +94,7 @@ function Frame({ children }: { children: ReactNode }) {
                     key={tab.to}
                     to={tab.to}
                     aria-current={on ? "page" : undefined}
-                    className={cn("flex min-h-12 flex-col items-center justify-center gap-0.5 text-xs font-bold", on ? "text-primary" : "text-muted")}
+                    className={cn("flex min-h-[4.75rem] flex-col items-center justify-center gap-1 px-0.5 text-center text-xs leading-snug font-bold break-words", on ? "text-primary" : "text-ink")}
                   >
                     <Icon className="size-5" strokeWidth={on ? 2.4 : 1.8} />
                     {t(tab.label)}

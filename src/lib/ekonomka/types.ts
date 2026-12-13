@@ -1,10 +1,31 @@
 export const APP_VERSION = 2 as const;
 
 export type RegionCode = "UA" | "EU" | "US" | "CA";
-export type CurrencyCode = "USD" | "EUR" | "UAH" | "CAD" | "PLN" | "GBP" | "CZK";
+export type CurrencyCode =
+  | "USD"
+  | "EUR"
+  | "UAH"
+  | "CAD"
+  | "PLN"
+  | "GBP"
+  | "CZK"
+  | "SEK"
+  | "DKK"
+  | "NOK"
+  | "HUF"
+  | "RON"
+  | "BGN"
+  | "CHF"
+  | "RSD"
+  | "ISK"
+  | "BAM"
+  | "ALL"
+  | "MKD"
+  | "MDL";
 export type UnitSystem = "METRIC" | "IMPERIAL";
 export type SubscriptionTier = "FREE" | "PRO";
-export type Unit = "pcs" | "kg" | "g" | "l" | "ml" | "oz" | "lb";
+export type Unit = "pcs" | "pack" | "kg" | "g" | "l" | "ml" | "oz" | "lb";
+export const SHOP_UNITS: Unit[] = ["pcs", "kg", "g", "pack", "l", "ml"];
 export type Measure = "mass" | "volume" | "count";
 export type Tone = "navy" | "teal" | "persimmon" | "sand" | "mist";
 export type StoreCategory = "grocery" | "drugstore" | "home" | "online" | "bakery" | "market" | "other";
@@ -13,10 +34,10 @@ export type PayNetwork = "VISA" | "MASTERCARD" | "AMEX" | "INTERAC" | "OTHER";
 export type ListReason = "manual" | "prediction" | "discount";
 export type StockStatus = "in_stock" | "running_low" | "empty" | "insufficient" | "untracked";
 export type DistanceUnit = "auto" | "km" | "m" | "mi" | "yd";
-export type SpendId = "groceries" | "utilities" | "transport" | "subscriptions" | "beauty" | "pets" | "health" | "personal" | "gifts";
+export type SpendId = "groceries" | "utilities" | "transport" | "subscriptions" | "beauty" | "pets" | "health" | "clothing" | "personal" | "gifts";
 export type LedgerType = "INCOME" | "REFUND" | "EXPENSE";
 
-export const SPEND_IDS: SpendId[] = ["groceries", "utilities", "transport", "subscriptions", "beauty", "pets", "health", "personal", "gifts"];
+export const SPEND_IDS: SpendId[] = ["groceries", "utilities", "transport", "subscriptions", "beauty", "pets", "health", "clothing", "personal", "gifts"];
 
 export const HIDEABLE_SPEND: SpendId[] = ["personal", "gifts"];
 
@@ -58,11 +79,29 @@ export type LedgerEntry = {
 
 export type LatLng = { lat: number; lng: number };
 
+export type LocationSource = "gps" | "manual" | "region";
+
+export type LastFix = {
+  lat: number;
+  lng: number;
+  accuracy: number | null;
+  source: LocationSource;
+  country: string;
+  placeName?: string;
+  at: string;
+};
+
 export type Settings = {
   language: string;
+  /** True after the person picks a language. Absent means the saved value stands, but it was not an explicit pick. */
+  languageSet?: boolean;
   region: RegionCode;
   country: string;
+  /** True after the person picks a country. */
+  regionSet?: boolean;
   currency: CurrencyCode;
+  /** True after the person picks a currency. False means a country default may still replace it. */
+  currencyChosen?: boolean;
   unitSystem: UnitSystem;
   budgetStartDay: number;
   budgetSpan: 1 | 3 | 6 | 12 | "custom";
@@ -82,6 +121,7 @@ export type Settings = {
   spendVisible: Record<SpendId, boolean>;
   householdView: boolean;
   anchor: LatLng | null;
+  lastFix: LastFix | null;
   placeName: string;
   notify: boolean;
   lowThreshold: number;
