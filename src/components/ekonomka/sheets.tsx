@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Camera, CreditCard, Keyboard, ScanBarcode, Wallet } from "lucide-react";
+import { Camera, CreditCard, Keyboard, ScanBarcode, ShoppingCart, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { CURRENCIES } from "@/lib/ekonomka/catalog";
 import { useCart } from "@/lib/ekonomka/context";
 import { budgetSnapshot, listItemName, productLabel, suggestPrice } from "@/lib/ekonomka/analytics";
-import { fromCents, lineCents, round2, toCents } from "@/lib/ekonomka/ids";
+import { fromCents, lineCents, normalizeName, round2, toCents } from "@/lib/ekonomka/ids";
 import { dayKey, formatMoney, parseDecimal, rateBetween } from "@/lib/ekonomka/money";
 import {
   BARCODE_FORMATS,
@@ -13,6 +13,7 @@ import {
   addLoyalty,
   addStore,
   atCardLimit,
+  addToList,
   checkout,
   updateListItem,
   commitPurchase,
@@ -20,14 +21,16 @@ import {
   productByBarcode,
   setBudget,
 } from "@/lib/ekonomka/mutate";
-import type { BarcodeFormat, CurrencyCode, Measure, PayNetwork, StoreCategory, Tone, Unit } from "@/lib/ekonomka/types";
+import { SPEND_IDS, type BarcodeFormat, type CurrencyCode, type Measure, type PayNetwork, type StoreCategory, type Tone, type Unit } from "@/lib/ekonomka/types";
+import { catalogCategory } from "@/lib/ekonomka/categories";
+import { CategoryPicker } from "./category-picker";
 import { CouponMatches } from "./coupons";
 import { PeriodPanel } from "./calendar";
 import { BarcodeSvg, displayCode } from "./barcode";
 import { useSheet, type PurchasePrefill } from "./sheet-context";
 import { SheetFrame, btnPrimary, btnSecondary, buzz, fieldClass, sheetPanel, toneClass } from "./ui";
 import { SubscriptionPanel } from "./subscription-panel";
-import { matchQuickName } from "@/lib/ekonomka/quick-catalog";
+import { isPlannedReturn, matchQuickName } from "@/lib/ekonomka/quick-catalog";
 import { detectCode, detectCodeFile, parseReceiptQr, type ScanHit } from "@/lib/ekonomka/coupon-scan";
 import { canUse, recordScan } from "@/lib/ekonomka/upgrade";
 import { LedgerSheet } from "./ledger-sheet";
@@ -68,6 +71,7 @@ export function Sheets() {
   const { sheet, close } = useSheet();
   if (!sheet) return null;
   if (sheet.id === "menu") return <MenuSheet onClose={close} />;
+  if (sheet.id === "plan") return <PlanSheet onClose={close} />;
   if (sheet.id === "purchase") return <PurchaseSheet key={sheet.prefill?.barcode ?? sheet.prefill?.storeName ?? sheet.prefill?.productId ?? "new"} prefill={sheet.prefill} />;
   if (sheet.id === "scan") return <ScanSheet />;
   if (sheet.id === "loyalty") return <LoyaltySheet />;
@@ -86,6 +90,7 @@ function MenuSheet({ onClose }: { onClose: () => void }) {
   const { open } = useSheet();
   const t = useT();
   const actions = [
+    { label: t("sheet.toList"), icon: ShoppingCart, sheet: { id: "plan" as const } },
     { label: t("sheet.scanBarcode"), icon: ScanBarcode, sheet: { id: "scan" as const } },
     { label: t("sheet.enterPurchase"), icon: Keyboard, sheet: { id: "purchase" as const } },
     { label: t("sheet.addLoyalty"), icon: Camera, sheet: { id: "loyalty" as const } },
@@ -101,6 +106,50 @@ function MenuSheet({ onClose }: { onClose: () => void }) {
           </button>
         ))}
       </div>
+    </SheetFrame>
+  );
+}
+
+function PlanSheet({ onClose }: { onClose: () => void }) {
+  const { state, update } = useCart();
+  const t = useT();
+  const [name, setName] = useState("");
+  const [price, setPrice] = useState("");
+  const [categoryId, setCategoryId] = useState("groceries");
+
+  function save(event: FormEvent) {
+    event.preventDefault();
+    const title = name.trim();
+    if (!title) {
+      toast(t("cat.needName"));
+      return;
+    }
+    const paid = price.trim() === "" ? null : parseDecimal(price);
+    const custom = state.settings.customCategories?.find((item) => item.id === categoryId);
+    update((current) =>
+      addToList(current, {
+        customName: title,
+        quantity: 1,
+        paidUnit: paid == null ? 0 : paid,
+        priceUnset: paid == null,
+        reason: "manual",
+        unit: "pcs",
+        categoryId,
+        categoryLabel: custom?.name,
+      }),
+    );
+    buzz();
+    onClose();
+  }
+
+  return (
+    <SheetFrame title={t("sheet.toList")} onClose={onClose}>
+      <form className="grid gap-3" onSubmit={save}>
+        <input className={fieldClass} placeholder={t("sheet.name")} value={name} onChange={(event) => setName(event.target.value)} />
+        <input className={fieldClass} inputMode="decimal" placeholder={t("sheet.paid")} value={price} onChange={(event) => setPrice(event.target.value)} />
+        <CategoryPicker value={categoryId} onChange={setCategoryId} />
+        <button type="submit" className={btnPrimary}>{t("common.add")}</button>
+      </form>
     </SheetFrame>
   );
 }
@@ -180,6 +229,26 @@ function PurchaseSheet({ prefill }: { prefill?: PurchasePrefill }) {
     }
     const fx = currency === state.settings.currency ? 1 : parseDecimal(rate) || rateBetween(currency, state.settings.currency);
     update((current) => {
+      const used = new Set<string>();
+      const lines = parsed.map((line) => {
+        const wanted = normalizeName(line.name);
+        const hit = current.list.find((item) => {
+          if (used.has(item.id) || isPlannedReturn(item)) return false;
+          if (line.productId && item.productId === line.productId) return true;
+          const custom = item.customName ? normalizeName(item.customName) : "";
+          if (custom && wanted && custom === wanted) return true;
+          const product = item.productId ? current.products.find((entry) => entry.id === item.productId) : undefined;
+          const label = product ? normalizeName(product.name) : "";
+          return Boolean(label && wanted && label === wanted);
+        });
+        if (!hit) return line;
+        used.add(hit.id);
+        return {
+          ...line,
+          party: hit.party,
+          categoryId: line.categoryId && line.categoryId !== "pantry" ? line.categoryId : hit.categoryId || line.categoryId,
+        };
+      });
       const saved = commitPurchase(current, {
         storeId,
         bankCardId: cardId || null,
@@ -187,9 +256,11 @@ function PurchaseSheet({ prefill }: { prefill?: PurchasePrefill }) {
         currency,
         exchangeRateToBase: fx,
         taxAmount: parseDecimal(tax) ?? 0,
-        lines: parsed,
+        lines,
       });
-      return prefill?.barcode ? recordScan(saved) : saved;
+      const scanned = prefill?.barcode ? recordScan(saved) : saved;
+      if (!used.size) return scanned;
+      return { ...scanned, list: scanned.list.filter((item) => !used.has(item.id)) };
     });
     buzz();
     toast(t("sheet.savedPurchase"));
@@ -267,7 +338,7 @@ function PurchaseSheet({ prefill }: { prefill?: PurchasePrefill }) {
                 const quick = matchQuickName(event.target.value);
                 if (!quick) return;
                 const measure: Measure = quick.unit === "kg" || quick.unit === "g" ? "mass" : quick.unit === "l" || quick.unit === "ml" ? "volume" : "count";
-                patch(setLines, line.key, { categoryId: quick.categoryId, unit: quick.unit, measure });
+                patch(setLines, line.key, { categoryId: catalogCategory(quick.categoryId), unit: quick.unit, measure });
               }}
             />
             <div className="grid grid-cols-3 gap-2">
@@ -276,16 +347,13 @@ function PurchaseSheet({ prefill }: { prefill?: PurchasePrefill }) {
               <input className={fieldClass} inputMode="decimal" aria-label={t("sheet.regularPrice")} placeholder={t("sheet.regular")} value={line.regular} onChange={(event) => patch(setLines, line.key, { regular: event.target.value })} />
             </div>
             <div className="grid grid-cols-3 gap-2">
-              <select className={fieldClass} value={line.categoryId} onChange={(event) => patch(setLines, line.key, { categoryId: event.target.value })}>
-                {state.categories.map((category) => {
-                  const key = `cat.${category.id}`;
-                  const label = t(key);
-                  return (
-                    <option key={category.id} value={category.id}>
-                      {label === key ? category.name : label}
-                    </option>
-                  );
-                })}
+              <select className={fieldClass} value={catalogCategory(line.categoryId)} onChange={(event) => patch(setLines, line.key, { categoryId: event.target.value })}>
+                {SPEND_IDS.map((id) => (
+                  <option key={id} value={id}>{t(`cat.${id}`)}</option>
+                ))}
+                {(state.settings.customCategories ?? []).map((item) => (
+                  <option key={item.id} value={item.id}>{item.name}</option>
+                ))}
               </select>
               <select className={fieldClass} value={line.unit} onChange={(event) => patch(setLines, line.key, { unit: event.target.value as Unit })}>
                 {(["pcs", "pack", "kg", "g", "l", "ml", "oz", "lb"] as Unit[]).map((unit) => (

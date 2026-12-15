@@ -11,6 +11,7 @@ export type PurchasePrefill = {
 
 export type Sheet =
   | { id: "menu" }
+  | { id: "plan" }
   | { id: "purchase"; prefill?: PurchasePrefill }
   | { id: "scan" }
   | { id: "loyalty" }

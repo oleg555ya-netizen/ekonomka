@@ -69,7 +69,7 @@ export function buildSeed(options: SeedOptions = {}): AppState {
   const unitSystem = options.unitSystem ?? (region === "US" ? "IMPERIAL" : "METRIC");
   const place = placeFor(country);
   const radiusMeters = Math.round((options.radiusKm ?? DEFAULT_RADIUS_METERS / 1000) * 1000);
-  const visible = {} as Record<SpendId, boolean>;
+  const visible: Record<string, boolean> = {};
   for (const id of SPEND_IDS) visible[id] = true;
   const catalog = storesFor(region, country).map((store, index) => ({ ...store, preferred: index < 4 }));
   if (options.preferredIds?.length) {
@@ -141,6 +141,7 @@ export function buildSeed(options: SeedOptions = {}): AppState {
       closedNetSavingsAmount: 0,
       lastSettledPeriodStart: new Date(now).toISOString(),
       spendVisible: visible,
+      customCategories: [],
       householdView: false,
       anchor: null,
       lastFix: null,

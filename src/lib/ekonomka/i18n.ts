@@ -5,6 +5,7 @@ import { billingMessages } from "./i18n-billing";
 import { catalogMessages } from "./quick-catalog";
 import { EUROPE_LOCALES } from "./europe";
 import { cityNamePatch } from "./city-names";
+import { categoryLabels } from "./category-labels";
 import { countryNamePatch, europeLanguagePacks } from "./i18n-europe";
 
 export const LOCALES: Record<string, string> = {
@@ -100,13 +101,18 @@ const en: Record<string, string> = {
   "home.day": "{count} day left · about {amount} a day",
   "home.perDay": "about {amount} a day",
   "home.lowInCart": "Running low, already in the cart",
+  "home.finishedInCart": "Out of stock, already in the cart",
   "home.savedTitle": "Saved on deals this period",
   "home.runningLow": "Running low",
   "home.pantry": "Pantry",
   "home.dealsForYou": "Deals for you",
   "home.dealsNearby": "Deals nearby",
   "home.within": "Within {distance} of {place}",
+  "home.radarNote": "Deals near you within a radius of {distance}",
   "home.dealsCount": "{count} deals",
+  "home.dealsOne": "{count} deal",
+  "home.dealsFew": "{count} deals",
+  "home.dealsMany": "{count} deals",
   "home.widen": "Widen the radius on the map.",
   "home.added": "Added to cart",
   "home.alreadyCart": "Already in the cart.",
@@ -117,6 +123,29 @@ const en: Record<string, string> = {
   "list.overBy": "Over budget by {amount}",
   "list.leftAfter": "Left after paying {amount}",
   "list.empty": "The cart is empty.",
+  "list.catEmpty": "Nothing planned in this category.",
+  "list.trip.groceries": "Groceries",
+  "list.trip.home": "Household",
+  "list.trip.care": "Care and pharmacy",
+  "list.trip.auto": "Car",
+  "list.trip.other": "Other",
+  "list.tripTotal": "Planned total",
+  "list.tripUnset": "{count} without a price",
+  "list.party.home": "Home",
+  "list.party.wife": "Wife",
+  "list.party.mom": "Mom",
+  "list.byTrip": "By category",
+  "list.byStop": "By stop",
+  "list.stop.shop": "Shop",
+  "list.stop.fuel": "Gas station",
+  "list.stop.barber": "Barber",
+  "list.stop.cafe": "Cafe",
+  "list.stop.other": "Other",
+  "list.price": "Amount",
+  "list.cards": "Loyalty cards",
+  "home.returnMoney": "Money back",
+  "home.returnBottles": "Bottle return",
+  "home.alreadyShared": "{count} already on the shared list",
   "list.inBasket": "In the basket",
   "list.notInBasket": "Not in the basket",
   "list.qty": "Qty",
@@ -174,6 +203,28 @@ const en: Record<string, string> = {
   "list.spendGroups": "Spending categories",
   "deals.refresh": "Update",
   "deals.pickCity": "City",
+  "deals.cityWrite": "Type your city in your language",
+  "deals.cityUse": "This is my place",
+  "deals.mapPick": "Tap the map to set your place. The circle is the search radius.",
+  "deals.placeSaved": "This is your location now",
+  "deals.cityUnknown": "No such city. Check the name.",
+  "deals.how": "Anonymous area cards only. Your cart and receipts stay on this device.",
+  "deals.freshCatalog": "Store catalog on this device. The area pool is not loaded yet.",
+  "deals.freshArea": "Area offers updated {time}.",
+  "deals.freshCache": "Showing the saved area pool from {time}.",
+  "deals.freshFail": "The area pool did not answer. These are catalog offers on this device.",
+  "deals.offerCount": "{count} deals",
+  "deals.offerOne": "{count} deal",
+  "deals.offerFew": "{count} deals",
+  "deals.offerMany": "{count} deals",
+  "deals.inCart": "In the cart",
+  "deals.bought": "You have bought this",
+  "deals.inStock": "In the pantry",
+  "deals.sourceCatalog": "Catalog",
+  "deals.sourceArea": "This area",
+  "deals.noneDeals": "No deals inside this radius.",
+  "deals.widen": "Widen the radius",
+  "deals.fixPlace": "Change the place",
   "list.noPrice": "no price",
   "quick.search": "Search",
   "quick.custom": "Add “{name}”",
@@ -211,12 +262,22 @@ const en: Record<string, string> = {
   "deals.loyalty": "Loyalty card",
   "deals.nonePin": "No deals at this pin for the current filter.",
   "deals.noneRadius": "No shops inside this radius. Widen the slider or switch the filter.",
+  "deals.noneAtBranch": "This branch has no deals right now.",
+  "deals.dir.n": "North",
+  "deals.dir.ne": "Northeast",
+  "deals.dir.e": "East",
+  "deals.dir.se": "Southeast",
+  "deals.dir.s": "South",
+  "deals.dir.sw": "Southwest",
+  "deals.dir.w": "West",
+  "deals.dir.nw": "Northwest",
   "deals.reset": "Reset to {city}",
   "deals.added": "Added to cart",
+  "deals.addedBtn": "Added",
   "deals.noGeo": "Location isn’t available here. The map uses your last saved place or your chosen city.",
   "deals.centered": "Map centered on you",
   "deals.denied": "Location stayed off. The map uses your last saved place or your chosen city.",
-  "deals.geoInsecure": "This address is not secure, so the browser will not share your location. Choose a city below.",
+  "deals.geoInsecure": "Location is blocked here. Type a city or tap the map.",
   "deals.geoTimeout": "Finding you took too long. The map uses your last saved place or your chosen city.",
   "deals.geoUnavailable": "Your location is unavailable right now. The map uses your last saved place or your chosen city.",
   "deals.geoNeedConsent": "Location stays off until you allow geolocation under Privacy.",
@@ -270,7 +331,7 @@ const en: Record<string, string> = {
   "wallet.addBank": "Add bank card",
   "wallet.search": "Search pantry",
   "wallet.running": "Running low",
-  "wallet.buy": "Buy",
+  "wallet.buy": "Out of stock",
   "wallet.inStock": "In stock",
   "wallet.off": "Off",
   "wallet.estimated": "Estimated from the category",
@@ -317,7 +378,13 @@ const en: Record<string, string> = {
   "ins.locked": "The personal inflation index is part of Ekonomka Pro. Your spend and savings charts stay free.",
   "ins.previewPro": "Preview Pro",
   "set.title": "Settings",
-  "set.householdHint": "Household · you are the owner. Family sharing arrives later without moving this data.",
+  "set.householdHint": "Household · you are the owner. Share the code with another signed-in person, Free or Pro, so you both see the same planned list.",
+  "set.inviteNeed": "Sign in to share the planned list with someone in your household.",
+  "set.codeLabel": "Household code {code}",
+  "set.joinPlace": "Household code",
+  "set.joinBtn": "Join",
+  "set.joined": "Joined. The planned list is now shared with this household.",
+  "set.joinFail": "That code was not found.",
   "set.savedName": "Household name saved",
   "set.invite": "Invite someone",
   "set.inviteToast": "Invites open when family sharing ships. Your household is already ready.",
@@ -424,7 +491,7 @@ const en: Record<string, string> = {
   "sheet.checkedOut": "Purchase checked out",
   "status.in_stock": "In stock",
   "status.running_low": "Running low",
-  "status.empty": "Time to buy",
+  "status.empty": "Out of stock",
   "status.untracked": "Not tracked",
   "status.insufficient": "Not enough purchase history",
   "day.one": "day",
@@ -578,13 +645,18 @@ const uk: Record<string, string> = {
   "home.day": "Лишився {count} день · близько {amount} на день",
   "home.perDay": "близько {amount} на день",
   "home.lowInCart": "Те, що закінчується, уже в кошику",
+  "home.finishedInCart": "Те, що закінчилось, уже в кошику",
   "home.savedTitle": "Зекономлено на знижках за період",
   "home.runningLow": "Скоро закінчиться",
   "home.pantry": "Запаси",
   "home.dealsForYou": "Знижки для вас",
   "home.dealsNearby": "Знижки поруч",
   "home.within": "У радіусі {distance} від {place}",
+  "home.radarNote": "Знижки поруч із вами в радіусі {distance}",
   "home.dealsCount": "{count} знижок",
+  "home.dealsOne": "{count} знижка",
+  "home.dealsFew": "{count} знижки",
+  "home.dealsMany": "{count} знижок",
   "home.widen": "Розширте радіус на мапі.",
   "home.added": "Додано в кошик",
   "home.alreadyCart": "Уже в кошику.",
@@ -595,6 +667,29 @@ const uk: Record<string, string> = {
   "list.overBy": "Понад бюджет на {amount}",
   "list.leftAfter": "Після оплати лишиться {amount}",
   "list.empty": "Кошик порожній.",
+  "list.catEmpty": "У цій категорії нічого не заплановано.",
+  "list.trip.groceries": "Продукти",
+  "list.trip.home": "Побут",
+  "list.trip.care": "Догляд і аптека",
+  "list.trip.auto": "Авто",
+  "list.trip.other": "Інше",
+  "list.tripTotal": "Сума плану",
+  "list.tripUnset": "{count} без ціни",
+  "list.party.home": "Дім",
+  "list.party.wife": "Дружина",
+  "list.party.mom": "Мама",
+  "list.byTrip": "За категоріями",
+  "list.byStop": "За зупинками",
+  "list.stop.shop": "Магазин",
+  "list.stop.fuel": "АЗС",
+  "list.stop.barber": "Перукар",
+  "list.stop.cafe": "Кав'ярня",
+  "list.stop.other": "Інше",
+  "list.price": "Сума",
+  "list.cards": "Картки лояльності",
+  "home.returnMoney": "Повернення грошей",
+  "home.returnBottles": "Тара",
+  "home.alreadyShared": "{count} уже в спільному списку",
   "list.inBasket": "У кошику",
   "list.notInBasket": "Ще не в кошику",
   "list.qty": "К-сть",
@@ -652,6 +747,28 @@ const uk: Record<string, string> = {
   "list.spendGroups": "Категорії витрат",
   "deals.refresh": "Оновити",
   "deals.pickCity": "Місто",
+  "deals.cityWrite": "Напишіть своє місто своєю мовою",
+  "deals.cityUse": "Це моє місце",
+  "deals.mapPick": "Торкніться карти, щоб задати місце. Коло — радіус пошуку.",
+  "deals.placeSaved": "Тепер це ваше місце",
+  "deals.cityUnknown": "Такого міста не знайдено. Перевірте назву.",
+  "deals.how": "Лише знеособлені картки району. Кошик і чеки лишаються на цьому пристрої.",
+  "deals.freshCatalog": "Каталог магазинів на цьому пристрої. Районний пул ще не завантажено.",
+  "deals.freshArea": "Районні пропозиції оновлено {time}.",
+  "deals.freshCache": "Показано збережений районний пул від {time}.",
+  "deals.freshFail": "Районний пул не відповів. Це пропозиції каталогу на цьому пристрої.",
+  "deals.offerCount": "{count} знижок",
+  "deals.offerOne": "{count} знижка",
+  "deals.offerFew": "{count} знижки",
+  "deals.offerMany": "{count} знижок",
+  "deals.inCart": "У кошику",
+  "deals.bought": "Ви це купували",
+  "deals.inStock": "Є в запасах",
+  "deals.sourceCatalog": "Каталог",
+  "deals.sourceArea": "Цей район",
+  "deals.noneDeals": "У цьому радіусі знижок немає.",
+  "deals.widen": "Розширити радіус",
+  "deals.fixPlace": "Уточнити місце",
   "list.noPrice": "без ціни",
   "quick.search": "Пошук",
   "quick.custom": "Додати «{name}»",
@@ -689,12 +806,22 @@ const uk: Record<string, string> = {
   "deals.loyalty": "Картка лояльності",
   "deals.nonePin": "За цим фільтром у точці немає знижок.",
   "deals.noneRadius": "У цьому радіусі немає магазинів. Розширте повзунок або змініть фільтр.",
+  "deals.noneAtBranch": "У цьому філіалі зараз немає знижок.",
+  "deals.dir.n": "Північ",
+  "deals.dir.ne": "Північний схід",
+  "deals.dir.e": "Схід",
+  "deals.dir.se": "Південний схід",
+  "deals.dir.s": "Південь",
+  "deals.dir.sw": "Південний захід",
+  "deals.dir.w": "Захід",
+  "deals.dir.nw": "Північний захід",
   "deals.reset": "Скинути на {city}",
   "deals.added": "Додано в кошик",
+  "deals.addedBtn": "Додано",
   "deals.noGeo": "Геолокація тут недоступна. Мапа використовує останнє збережене місце або вибране місто.",
   "deals.centered": "Мапу центровано на вас",
   "deals.denied": "Геолокацію вимкнено. Мапа використовує останнє збережене місце або вибране місто.",
-  "deals.geoInsecure": "Адреса не захищена, тож браузер не віддасть місце. Виберіть місто нижче.",
+  "deals.geoInsecure": "Геолокація тут недоступна. Напишіть місто або торкніться карти.",
   "deals.geoTimeout": "Не вдалося вчасно визначити місце. Мапа використовує останнє збережене місце або вибране місто.",
   "deals.geoUnavailable": "Зараз місце недоступне. Мапа використовує останнє збережене місце або вибране місто.",
   "deals.geoNeedConsent": "Геолокація вимкнена, доки ви не дозволите її в конфіденційності.",
@@ -748,7 +875,7 @@ const uk: Record<string, string> = {
   "wallet.addBank": "Додати банківську картку",
   "wallet.search": "Пошук у запасах",
   "wallet.running": "Скоро закінчиться",
-  "wallet.buy": "Купити",
+  "wallet.buy": "Закінчилось",
   "wallet.inStock": "Є в запасі",
   "wallet.off": "Вимк.",
   "wallet.estimated": "Оцінка за категорією",
@@ -795,7 +922,13 @@ const uk: Record<string, string> = {
   "ins.locked": "Особистий індекс інфляції входить до Ekonomka Pro. Графіки витрат і економії безкоштовні.",
   "ins.previewPro": "Переглянути Pro",
   "set.title": "Налаштування",
-  "set.householdHint": "Домогосподарство · ви власник. Сімейний доступ з’явиться пізніше без переносу даних.",
+  "set.householdHint": "Домогосподарство · ви власник. Поділіться кодом з іншою людиною з обліковим записом, безкоштовно чи Pro, щоб бачити той самий плановий список.",
+  "set.inviteNeed": "Увійдіть, щоб ділитися плановим списком з родиною.",
+  "set.codeLabel": "Код домогосподарства {code}",
+  "set.joinPlace": "Код домогосподарства",
+  "set.joinBtn": "Приєднатися",
+  "set.joined": "Приєднано. Плановий список тепер спільний.",
+  "set.joinFail": "Такого коду немає.",
   "set.savedName": "Назву домогосподарства збережено",
   "set.invite": "Запросити когось",
   "set.inviteToast": "Запрошення відкриються разом із сімейним доступом. Домогосподарство вже готове.",
@@ -902,7 +1035,7 @@ const uk: Record<string, string> = {
   "sheet.checkedOut": "Покупку закрито",
   "status.in_stock": "Є в запасі",
   "status.running_low": "Скоро закінчиться",
-  "status.empty": "Пора купити",
+  "status.empty": "Закінчилось",
   "status.untracked": "Не відстежується",
   "status.insufficient": "Недостатньо історії покупок",
   "day.one": "день",
@@ -989,8 +1122,8 @@ const extraPatch: Record<string, Record<string, string>> = {
   cs: { "common.ad": "Reklama", "home.closes": "Období končí dnes", "home.nothingLow": "Nic nedochází.", "cal.carry": "Převést neutracené peníze", "cal.on": "Zap.", "cal.off": "Vyp.", "sheet.typeCode": "Nebo zadejte kód", "sheet.backCart": "Zpět do košíku", "sheet.bankCard": "Bankovní karta", "sheet.receipt": "Dát na účtenku", "barcode.code": "Kód {format}", "barcode.linear": "Čárový kód {format}", "barcode.standin": "Zobrazeno jako QR, protože tento prohlížeč nekreslí {format}. Číslo níže je přesné.", "error.title": "Něco se pokazilo", "error.fallback": "Došlo k neočekávané chybě. Obnovte stránku.", "sync.local": "na tomto zařízení", "sync.saved": "uloženo", "sync.offline": "offline" },
   nl: { "common.ad": "Advertentie", "home.closes": "De periode sluit vandaag", "home.nothingLow": "Er raakt niets op.", "cal.carry": "Ongebruikt geld meenemen", "cal.on": "Aan", "cal.off": "Uit", "sheet.typeCode": "Of typ een code", "sheet.backCart": "Terug naar de mand", "sheet.bankCard": "Bankkaart", "sheet.receipt": "Op de bon zetten", "barcode.code": "{format}-code", "barcode.linear": "{format}-streepjescode", "barcode.standin": "Getoond als QR omdat deze browser {format} niet tekent. Het nummer eronder klopt.", "error.title": "Er ging iets mis", "error.fallback": "Er is een onverwachte fout opgetreden. Vernieuw de pagina.", "sync.local": "op dit apparaat", "sync.saved": "opgeslagen", "sync.offline": "offline" } };
 
-const enMerged = { ...en, ...specMessages.en, ...billingMessages.en, ...catalogMessages("en"), ...countryNamePatch.en, ...cityNamePatch.en };
-const ukMerged = { ...uk, ...specMessages.uk, ...billingMessages.uk, ...catalogMessages("uk"), ...countryNamePatch.uk, ...cityNamePatch.uk };
+const enMerged = { ...en, ...categoryLabels.en, ...specMessages.en, ...billingMessages.en, ...catalogMessages("en"), ...countryNamePatch.en, ...cityNamePatch.en };
+const ukMerged = { ...uk, ...categoryLabels.uk, ...specMessages.uk, ...billingMessages.uk, ...catalogMessages("uk"), ...countryNamePatch.uk, ...cityNamePatch.uk };
 
 export const messages: Record<string, Record<string, string>> = {
   en: enMerged,
@@ -1000,7 +1133,7 @@ export const messages: Record<string, Record<string, string>> = {
   ...Object.fromEntries(
     Object.entries(extraMessages).map(([lang, table]) => [
       lang,
-      { ...table, ...(extraPatch[lang] ?? {}), ...(specMessages[lang] ?? {}), ...(billingMessages[lang] ?? {}), ...catalogMessages(lang), ...(countryNamePatch[lang] ?? {}), ...(cityNamePatch[lang] ?? {}) },
+      { ...table, ...(extraPatch[lang] ?? {}), ...(categoryLabels[lang] ?? {}), ...(specMessages[lang] ?? {}), ...(billingMessages[lang] ?? {}), ...catalogMessages(lang), ...(countryNamePatch[lang] ?? {}), ...(cityNamePatch[lang] ?? {}) },
     ]),
   ),
   ...Object.fromEntries(
@@ -1053,7 +1186,11 @@ export function useT() {
   return (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 }
 
-export function localizeCity(name: string, lang = current) {
+export function localizeCity(name: string, lang = current, form: "name" | "from" = "name") {
+  if (form === "from") {
+    const oblique = translate(lang, `city.from.${name}`);
+    if (oblique !== `city.from.${name}`) return oblique;
+  }
   const key = `city.${name}`;
   const text = translate(lang, key);
   return text === key ? name : text;
@@ -1061,4 +1198,34 @@ export function localizeCity(name: string, lang = current) {
 
 export function dayWord(count: number, t: (key: string) => string) {
   return Math.abs(count) === 1 ? t("day.one") : t("day.many");
+}
+
+const SLAVIC = new Set(["uk", "ru", "pl", "cs"]);
+
+export function countForm(count: number, lang: string): "one" | "few" | "many" {
+  const n = Math.abs(Math.trunc(count));
+  if (!SLAVIC.has(lang)) return n === 1 ? "one" : "many";
+  const mod100 = n % 100;
+  const mod10 = n % 10;
+  if (mod100 >= 11 && mod100 <= 14) return "many";
+  if (mod10 === 1) return "one";
+  if (mod10 >= 2 && mod10 <= 4) return "few";
+  return "many";
+}
+
+export function dealsCountText(count: number, lang: string, kind: "home" | "offer" = "home") {
+  const form = countForm(count, lang);
+  const key =
+    kind === "home"
+      ? form === "one"
+        ? "home.dealsOne"
+        : form === "few"
+          ? "home.dealsFew"
+          : "home.dealsMany"
+      : form === "one"
+        ? "deals.offerOne"
+        : form === "few"
+          ? "deals.offerFew"
+          : "deals.offerMany";
+  return translate(lang, key, { count });
 }

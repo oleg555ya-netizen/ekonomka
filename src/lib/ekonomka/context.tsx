@@ -6,7 +6,8 @@ import { adoptLanguage } from "./i18n";
 import { settlePeriods } from "./analytics";
 import { applyStoredTestTier, upgradeState } from "./upgrade";
 import { chooseCountry, convertCurrency } from "./mutate";
-import type { AppState } from "./types";
+import { householdPlanRows, mergeHouseholdPlan, planSignature, pullHouseholdPlan, pushHouseholdPlan } from "./household-plan";
+import type { AppState, ListItem } from "./types";
 
 const GUEST_KEY = "ekonomka.guest.v2";
 
@@ -111,6 +112,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const modeRef = useRef<"guest" | "user">("guest");
   const skipServer = useRef(true);
   const booted = useRef(false);
+  const listRef = useRef<ListItem[]>([]);
+  const planKnown = useRef<Set<string>>(new Set());
+  const planReady = useRef(false);
+  listRef.current = state?.list ?? [];
   if (state?.settings.language) adoptLanguage(state.settings.language);
 
   useEffect(() => {
@@ -195,6 +200,53 @@ export function CartProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("pagehide", flush);
     };
   }, [state, ready]);
+
+  useEffect(() => {
+    const sharing = !!state && mode === "user" && state.settings.consentData;
+    if (!ready || !sharing) {
+      planReady.current = false;
+      return;
+    }
+    let stop = false;
+    const pull = async (pushAfter: boolean) => {
+      try {
+        const remote = await pullHouseholdPlan();
+        if (stop || !remote.ok) return;
+        const next = mergeHouseholdPlan(listRef.current, remote.items);
+        if (planSignature(listRef.current) !== planSignature(next)) {
+          setState((current) => (current ? { ...current, list: next } : current));
+        }
+        planReady.current = true;
+        if (pushAfter) {
+          const rows = householdPlanRows(next, planKnown.current);
+          planKnown.current = new Set(next.map((item) => item.id));
+          await pushHouseholdPlan({ data: { items: rows } });
+        }
+      } catch {
+        /* the planned list stays on this device */
+      }
+    };
+    void pull(true);
+    const timer = window.setInterval(() => void pull(false), 8000);
+    const onJoin = () => void pull(true);
+    window.addEventListener("ekonomka-plan", onJoin);
+    return () => {
+      stop = true;
+      planReady.current = false;
+      window.clearInterval(timer);
+      window.removeEventListener("ekonomka-plan", onJoin);
+    };
+  }, [ready, mode, user?.id, state?.settings.consentData, state?.settings.testTier, state?.settings.subscriptionTier, state?.settings.subscriptionPeriodEnd]);
+
+  useEffect(() => {
+    if (!ready || !state || mode !== "user" || !state.settings.consentData || !planReady.current) return;
+    const rows = householdPlanRows(state.list, planKnown.current);
+    const handle = window.setTimeout(() => {
+      planKnown.current = new Set(state.list.map((item) => item.id));
+      void pushHouseholdPlan({ data: { items: rows } }).catch(() => undefined);
+    }, 400);
+    return () => window.clearTimeout(handle);
+  }, [state?.list, state?.settings.consentData, ready, mode]);
 
   const update = (recipe: (current: AppState) => AppState) => {
     setState((current) => (current ? recipe(current) : current));

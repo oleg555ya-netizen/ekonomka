@@ -8,7 +8,7 @@ export type VoiceDraft = {
   item: string;
 };
 
-const CATEGORY_WORDS: Record<SpendId, string[]> = {
+const CATEGORY_WORDS: Partial<Record<SpendId, string[]>> = {
   groceries: ["grocery", "groceries", "food", "продукт", "їжа", "еда", "lebensmittel", "spożyw", "courses", "comida", "spesa", "potravin", "boodschappen"],
   utilities: ["utility", "utilities", "rent", "electric", "комун", "жкх", "nebenkosten", "rachunk", "factures", "servicios", "utenze", "služb", "energie"],
   transport: ["transport", "fuel", "gas", "uber", "транспорт", "бензин", "паливо", "tanken", "paliwo", "essence", "gasolina", "benzina", "doprava", "brandstof"],

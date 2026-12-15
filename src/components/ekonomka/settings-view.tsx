@@ -6,15 +6,19 @@ import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { activeDeals } from "@/lib/ekonomka/analytics";
 import { LANGUAGES } from "@/lib/ekonomka/catalog";
 import { useCart } from "@/lib/ekonomka/context";
-import { acceptPrivacy, setConsents, setHouseholdName, setLanguage, setNotify, togglePreferred, toggleSpendVisible } from "@/lib/ekonomka/mutate";
-import { SPEND_IDS } from "@/lib/ekonomka/types";
+import { requestDeviceLocation, resolveLocality } from "@/lib/ekonomka/geo";
+import { ensureHouseholdPlan, joinHouseholdPlan } from "@/lib/ekonomka/household-plan";
+import { acceptPrivacy, rememberPlace, setConsents, setHouseholdName, setLanguage, setNotify, togglePreferred, toggleSpendVisible } from "@/lib/ekonomka/mutate";
+import { categoryIconName, categoryName } from "@/lib/ekonomka/categories";
+import { CORE_SPEND, MORE_SPEND } from "@/lib/ekonomka/types";
 import { buildSeed } from "@/lib/ekonomka/seed";
-import { canUse, proTestSwitcherEnabled, resolveAccess, setTestTier } from "@/lib/ekonomka/upgrade";
-import { useT } from "@/lib/ekonomka/i18n";
+import { proTestSwitcherEnabled, resolveAccess, setTestTier } from "@/lib/ekonomka/upgrade";
+import { getLanguage, useT } from "@/lib/ekonomka/i18n";
 import { LanguagePicker } from "./language-select";
 import { ConsentModal, PrivacyModal } from "./privacy-policy";
 import { SubscriptionPanel } from "./subscription-panel";
 import { useSheet } from "./sheet-context";
+import { CategoryMark } from "./category-mark";
 import { BackButton, PageHeader, StoreMark, btnPrimary, btnSecondary, chipOff, chipOn } from "./ui";
 
 function download(filename: string, text: string, type: string) {
@@ -30,6 +34,7 @@ function download(filename: string, text: string, type: string) {
 export function SettingsView() {
   const { state, update, replace, wipe, mode, sync } = useCart();
   const [languageOpen, setLanguageOpen] = useState(false);
+  const [moreCats, setMoreCats] = useState(false);
   const languageRoot = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!languageOpen) return;
@@ -52,6 +57,8 @@ export function SettingsView() {
   const { user } = useCurrentUserState();
   const [confirm, setConfirm] = useState<"none" | "reset" | "wipe">("none");
   const [name, setName] = useState(state.settings.householdName);
+  const [houseCode, setHouseCode] = useState("");
+  const [joinCode, setJoinCode] = useState("");
   const [policyOpen, setPolicyOpen] = useState(false);
   const [consentOpen, setConsentOpen] = useState(false);
   const t = useT();
@@ -96,15 +103,53 @@ export function SettingsView() {
           type="button"
           className={`${btnSecondary} mt-2`}
           onClick={() => {
-            if (!canUse(state, "household")) {
-              open({ id: "pro" });
+            if (!user || user.isDevFallback) {
+              toast(t("set.inviteNeed"));
               return;
             }
-            toast(t("set.inviteToast"));
+            void ensureHouseholdPlan()
+              .then((result) => {
+                setHouseCode(result.code);
+                window.dispatchEvent(new Event("ekonomka-plan"));
+              })
+              .catch(() => toast(t("set.joinFail")));
           }}
         >
           {t("set.invite")}
         </button>
+        {houseCode ? <p className="mt-2 text-sm font-bold break-all">{t("set.codeLabel", { code: houseCode })}</p> : null}
+        <form
+          className="mt-2 flex gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!user || user.isDevFallback) {
+              toast(t("set.inviteNeed"));
+              return;
+            }
+            void joinHouseholdPlan({ data: { code: joinCode } })
+              .then((result) => {
+                if (!result.ok) {
+                  toast(t("set.joinFail"));
+                  return;
+                }
+                setHouseCode(result.code);
+                window.dispatchEvent(new Event("ekonomka-plan"));
+                toast(t("set.joined"));
+              })
+              .catch(() => toast(t("set.joinFail")));
+          }}
+        >
+          <input
+            className="h-12 min-w-0 flex-1 rounded-2xl border border-line bg-paper px-3"
+            value={joinCode}
+            placeholder={t("set.joinPlace")}
+            autoCapitalize="characters"
+            onChange={(event) => setJoinCode(event.target.value)}
+          />
+          <button type="submit" className="h-12 shrink-0 rounded-full bg-primary px-4 font-bold text-paper">
+            {t("set.joinBtn")}
+          </button>
+        </form>
       </section>
       <section className="grid gap-2" ref={languageRoot}>
         <h2 className="font-display text-2xl">{t("set.language")}</h2>
@@ -148,11 +193,13 @@ export function SettingsView() {
       <section className="grid gap-2">
         <h2 className="font-display text-2xl">{t("set.spend")}</h2>
         <div className="flex flex-wrap gap-2">
-          {SPEND_IDS.map((id) => (
-            <button key={id} type="button" aria-pressed={state.settings.spendVisible[id] !== false} className={state.settings.spendVisible[id] !== false ? chipOn : chipOff} onClick={() => update((current) => toggleSpendVisible(current, id))}>
-              {t(`spend.${id}`)}
+          {[...CORE_SPEND, ...(moreCats ? MORE_SPEND : [])].map((id) => (
+            <button key={id} type="button" aria-pressed={state.settings.spendVisible[id] !== false} className={`${state.settings.spendVisible[id] !== false ? chipOn : chipOff} gap-2`} onClick={() => update((current) => toggleSpendVisible(current, id))}>
+              <CategoryMark name={categoryIconName(id, state.settings.customCategories)} />
+              <span className="min-w-0 text-left break-words">{categoryName(state, id, t)}</span>
             </button>
           ))}
+          <button type="button" className={chipOff} onClick={() => setMoreCats((open) => !open)}>{moreCats ? t("cat.less") : t("cat.more")}</button>
         </div>
       </section>
       <button
@@ -211,6 +258,27 @@ export function SettingsView() {
           update((current) => setConsents(current, choice));
           setConsentOpen(false);
           toast(t("consent.saved"));
+          if (!choice.geo) return;
+          void requestDeviceLocation().then(async (result) => {
+            if (result.ok) {
+              const placeName = await resolveLocality(state.settings.country, result.fix.lat, result.fix.lng, getLanguage());
+              update((current) => rememberPlace(current, {
+                lat: result.fix.lat,
+                lng: result.fix.lng,
+                accuracy: result.fix.accuracy,
+                source: "gps",
+                country: current.settings.country,
+                placeName,
+              }));
+              return;
+            }
+            if (result.reason === "denied") {
+              update((current) => setConsents(current, { ...choice, geo: false }));
+              toast(t("deals.denied"));
+              return;
+            }
+            if (result.reason === "insecure") toast(t("deals.geoInsecure"));
+          });
         }}
       />
       {(() => {

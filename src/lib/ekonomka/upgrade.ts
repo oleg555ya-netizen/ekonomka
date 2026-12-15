@@ -1,6 +1,6 @@
-import { CATEGORY_SEEDS, cityLabel } from "./catalog";
+import { CATEGORY_SEEDS, alignedPlace } from "./catalog";
 import { levToEuro, periodContaining } from "./money";
-import { SPEND_IDS, type AppState, type Category, type CurrencyCode, type LastFix, type Settings, type SpendId } from "./types";
+import { SPEND_IDS, type AppState, type Category, type CurrencyCode, type CustomCategory, type LastFix, type Settings, type SpendId } from "./types";
 
 export const DEFAULT_RADIUS_METERS = 10_000;
 export const PRIVACY_VERSION = "2026.1";
@@ -50,10 +50,26 @@ function readFix(value: unknown, country: string): LastFix | null {
   };
 }
 
-function spendVisible(partial?: Partial<Record<SpendId, boolean>>): Record<SpendId, boolean> {
-  const next = {} as Record<SpendId, boolean>;
+function spendVisible(partial?: Partial<Record<string, boolean>>): Record<string, boolean> {
+  const next: Record<string, boolean> = {};
   for (const id of SPEND_IDS) next[id] = partial?.[id] !== false;
   return next;
+}
+
+const TONES = new Set(["navy", "teal", "persimmon", "sand", "mist"]);
+
+function customCategories(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as { id?: unknown; name?: unknown; icon?: unknown; tone?: unknown };
+    const id = typeof row.id === "string" && row.id.startsWith("c_") ? row.id.slice(0, 40) : "";
+    const name = typeof row.name === "string" ? row.name.trim().slice(0, 40) : "";
+    if (!id || !name) return [];
+    const tone = (typeof row.tone === "string" && TONES.has(row.tone) ? row.tone : "teal") as CustomCategory["tone"];
+    const icon = typeof row.icon === "string" ? row.icon.slice(0, 24) : "basket";
+    return [{ id, name, icon, tone }];
+  }).slice(0, 24);
 }
 
 function withCategories(current: Category[] | undefined): Category[] {
@@ -147,11 +163,18 @@ export function upgradeState(input: AppState): AppState {
   if (!anchor && lastFix && lastFix.country === country && lastFix.source !== "region") {
     anchor = { lat: lastFix.lat, lng: lastFix.lng };
   }
-  const placeName = lastFix && lastFix.country === country
-    ? cityLabel(country, lastFix.lat, lastFix.lng, lastFix.placeName || settings.placeName)
-    : settings.placeName;
-  if (lastFix && lastFix.country === country && placeName && placeName !== lastFix.placeName) {
-    lastFix = { ...lastFix, placeName };
+  const savedName = lastFix && lastFix.country === country ? lastFix.placeName || settings.placeName : settings.placeName;
+  const aligned = alignedPlace(country, savedName, anchor ?? (lastFix && lastFix.country === country ? { lat: lastFix.lat, lng: lastFix.lng } : null));
+  let placeName = aligned.city || savedName;
+  if (lastFix && lastFix.country === country && placeName) {
+    anchor = { lat: aligned.lat, lng: aligned.lng };
+    lastFix = {
+      ...lastFix,
+      lat: aligned.lat,
+      lng: aligned.lng,
+      placeName,
+      source: aligned.snapped ? "manual" : lastFix.source,
+    };
   }
   return {
     ...cleaned,
@@ -175,6 +198,7 @@ export function upgradeState(input: AppState): AppState {
       closedNetSavingsAmount: Number(settings.closedNetSavingsAmount) || 0,
       lastSettledPeriodStart: settings.lastSettledPeriodStart || period.start.toISOString(),
       spendVisible: spendVisible(settings.spendVisible),
+      customCategories: customCategories(settings.customCategories),
       householdView: Boolean(settings.householdView),
       privacyConsentAccepted: Boolean(settings.privacyConsentAccepted),
       privacyConsentVersion: settings.privacyConsentVersion || "",

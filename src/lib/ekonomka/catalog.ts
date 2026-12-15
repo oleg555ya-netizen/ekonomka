@@ -320,27 +320,43 @@ function isCountryLabel(country: string, placeName: string) {
   return Object.values(messages).some((table) => table[key]?.toLowerCase() === name);
 }
 
+/** A catalog city name matches a point only when the point is actually in that city. */
+const CITY_MATCH_KM = 12;
+
 export function cityLabel(country: string, lat: number, lng: number, placeName?: string): string {
-  const exact = knownCity(country, placeName);
-  if (exact) return exact;
-  const near = nearestCity(country, lat, lng)?.city;
-  if (near) return near;
-  const named = placeName?.trim();
-  if (named && !isCountryLabel(country, named)) return named;
-  return placeFor(country).city;
+  const close = nearestCity(country, lat, lng, CITY_MATCH_KM)?.city;
+  if (close) return close;
+  const named = placeName?.trim() ?? "";
+  if (!named || isCountryLabel(country, named) || knownCity(country, named)) return "";
+  return named;
+}
+
+/**
+ * One place for the title, the marker, and the search circle.
+ * A saved catalog city that sits far from the stored point wins: the marker moves to that city.
+ * A point inside the city keeps its exact coordinates. Any other name stays on its own point.
+ */
+export function alignedPlace(
+  country: string,
+  placeName: string | undefined,
+  coords?: { lat: number; lng: number } | null,
+): { lat: number; lng: number; city: string; snapped: boolean } {
+  const named = placeName?.trim() ?? "";
+  const known = citiesFor(country).find((city) => city.city === named);
+  const point = coords && Number.isFinite(coords.lat) && Number.isFinite(coords.lng) ? coords : null;
+  if (known) {
+    if (point && haversineKm(point, known) <= CITY_MATCH_KM) return { lat: point.lat, lng: point.lng, city: known.city, snapped: false };
+    const moved = !point || haversineKm(point, known) > CITY_MATCH_KM;
+    return { lat: known.lat, lng: known.lng, city: known.city, snapped: moved };
+  }
+  if (point) return { lat: point.lat, lng: point.lng, city: cityLabel(country, point.lat, point.lng, named), snapped: false };
+  const place = placeFor(country);
+  return { lat: place.lat, lng: place.lng, city: named && !isCountryLabel(country, named) ? named : place.city, snapped: false };
 }
 
 /** City for the deals line. A saved country name is not used in place of a town. */
 export function displayCity(country: string, placeName: string | undefined, coords?: { lat: number; lng: number } | null) {
-  const known = knownCity(country, placeName);
-  if (known) return known;
-  if (coords && Number.isFinite(coords.lat) && Number.isFinite(coords.lng)) {
-    const near = nearestCity(country, coords.lat, coords.lng)?.city;
-    if (near) return near;
-  }
-  const named = placeName?.trim();
-  if (named && !isCountryLabel(country, named)) return named;
-  return placeFor(country).city;
+  return alignedPlace(country, placeName, coords).city || placeFor(country).city;
 }
 
 export function nearbyPlaceName(country: string, placeName: string, _hasAnchor: boolean) {
@@ -391,16 +407,130 @@ export function storesFor(region: RegionCode, country: string): Store[] {
   }));
 }
 
+const MULTI_BRANCH = new Set([
+  "lidl", "edeka", "aldi", "rewe", "kaufland", "dm", "rossmann", "penny", "netto",
+  "biedronka", "zabka", "carrefour", "auchan", "leclerc", "e.leclerc", "intermarche",
+  "mercadona", "dia", "alcampo", "esselunga", "conad", "coop", "eurospin",
+  "albert heijn", "jumbo", "etos", "albert", "tesco",
+  "walmart", "target", "kroger", "cvs", "walgreens",
+  "atb", "silpo", "novus", "fora", "varus", "eva", "watsons",
+  "loblaws", "no frills", "metro", "sobeys", "freshco", "food basics", "dollarama",
+]);
+
+const AREA_DIRS = ["n", "ne", "e", "se", "s", "sw", "w", "nw"] as const;
+
+export function branchCountFor(name: string) {
+  return MULTI_BRANCH.has(name.trim().toLowerCase()) ? 3 : 1;
+}
+
+const CHAINS = [...MULTI_BRANCH].sort((left, right) => right.length - left.length);
+
+/** Chain id for "Edeka Center" and "Edeka", so farther branches can share one list row. */
+export function chainKey(name: string) {
+  const head = name.split(/[·|,]/)[0]?.trim().toLowerCase().replace(/\s+/g, " ") ?? "";
+  const hit = CHAINS.find((chain) => head === chain || head.startsWith(`${chain} `));
+  return hit ?? head;
+}
+
+export function nearestByChain<T extends { km: number }>(rows: T[], nameOf: (row: T) => string) {
+  const sorted = [...rows].sort((left, right) => left.km - right.km || nameOf(left).localeCompare(nameOf(right)));
+  const seen = new Set<string>();
+  const nearest: T[] = [];
+  for (const row of sorted) {
+    const key = chainKey(nameOf(row));
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    nearest.push(row);
+  }
+  return nearest;
+}
+
+export function branchIdFor(storeId: string, name: string, productId: string) {
+  const count = branchCountFor(name);
+  if (count <= 1) return storeId;
+  let hash = 0;
+  for (const char of productId) hash = (hash * 33 + char.charCodeAt(0)) >>> 0;
+  const slot = hash % count;
+  return slot === 0 ? storeId : `${storeId}~${slot}`;
+}
+
+export function areaKey(address?: string) {
+  if (!address?.startsWith("area:")) return "";
+  const key = address.slice(5);
+  return AREA_DIRS.includes(key as (typeof AREA_DIRS)[number]) ? key : "";
+}
+
+function dirFromAngle(rad: number) {
+  const deg = ((rad * 180) / Math.PI + 360) % 360;
+  return AREA_DIRS[Math.round(deg / 45) % AREA_DIRS.length]!;
+}
+
+function offsetPoint(lat: number, lng: number, km: number, angle: number) {
+  const lat2 = lat + (km / 111) * Math.cos(angle);
+  const lng2 = lng + (km / (111 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)))) * Math.sin(angle);
+  return { lat: lat2, lng: lng2 };
+}
+
+function kmBetween(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
+  const x = (a.lat - b.lat) * 111;
+  const y = (a.lng - b.lng) * 111 * Math.cos((a.lat * Math.PI) / 180);
+  return Math.hypot(x, y);
+}
+
+/** One chain becomes several points. Each point keeps its own coordinates and district. */
+export function withBranches(stores: Store[], place: Place): Store[] {
+  const out: Store[] = [];
+  for (const store of stores) {
+    const count = store.system && store.lat != null && store.lng != null ? branchCountFor(store.name) : 1;
+    for (let slot = 0; slot < count; slot += 1) {
+      if (slot === 0) {
+        const angle = Math.atan2(store.lng! - place.lng, store.lat! - place.lat);
+        const keep = store.address && !store.address.startsWith("area:") && !store.system ? store.address : `area:${dirFromAngle(angle)}`;
+        out.push({ ...store, address: keep });
+        continue;
+      }
+      const angle = ((slot * 2 + 1) * Math.PI) / count + (store.name.length % 5) * 0.17;
+      const point = offsetPoint(store.lat!, store.lng!, 1.15 + slot * 1.35, angle);
+      out.push({
+        ...store,
+        id: `${store.id}~${slot}`,
+        lat: point.lat,
+        lng: point.lng,
+        preferred: false,
+        address: `area:${dirFromAngle(angle)}`,
+      });
+    }
+  }
+  for (let pass = 0; pass < 4; pass += 1) {
+    for (let i = 0; i < out.length; i += 1) {
+      for (let j = i + 1; j < out.length; j += 1) {
+        const a = out[i]!;
+        const b = out[j]!;
+        if (a.lat == null || a.lng == null || b.lat == null || b.lng == null) continue;
+        const km = kmBetween({ lat: a.lat, lng: a.lng }, { lat: b.lat, lng: b.lng });
+        if (km >= 0.55) continue;
+        const mover = a.id.includes("~") ? a : b.id.includes("~") ? b : null;
+        if (!mover || mover.lat == null || mover.lng == null) continue;
+        const other = mover === a ? b : a;
+        const dLat = mover.lat - other.lat! || 0.001;
+        const dLng = mover.lng - other.lng! || 0.001;
+        const norm = Math.hypot(dLat, dLng) || 1;
+        const shift = ((0.6 - km) / 111) / norm;
+        mover.lat += dLat * shift;
+        mover.lng += dLng * shift;
+        mover.address = `area:${dirFromAngle(Math.atan2(mover.lng - place.lng, mover.lat - place.lat))}`;
+      }
+    }
+  }
+  return out;
+}
+
 export function locateStores(stores: Store[], place: Place): Store[] {
   const ordered = [...stores].sort((a, b) => Number(b.preferred) - Number(a.preferred) || a.name.localeCompare(b.name));
   let slot = 0;
   const located = new Map<string, Store>();
   for (const store of ordered) {
-    if (store.lat != null && store.lng != null) {
-      located.set(store.id, store);
-      continue;
-    }
-    if (!store.system && store.lat == null) {
+    if (!store.system) {
       located.set(store.id, store);
       continue;
     }

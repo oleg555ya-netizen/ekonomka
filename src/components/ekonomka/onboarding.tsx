@@ -3,11 +3,13 @@ import { Plus } from "lucide-react";
 import { toast } from "sonner";
 import { CURRENCIES, LANGUAGES, REGIONS, defaultBudget, placeFor, regionById, storesFor } from "@/lib/ekonomka/catalog";
 import { useCart } from "@/lib/ekonomka/context";
-import { acceptPrivacy, addStore, applySetup, rememberPlace } from "@/lib/ekonomka/mutate";
+import { requestDeviceLocation, resolveLocality } from "@/lib/ekonomka/geo";
+import { acceptPrivacy, addStore, applySetup, rememberPlace, setConsents } from "@/lib/ekonomka/mutate";
 import { buildSeed } from "@/lib/ekonomka/seed";
 import type { CurrencyCode, RegionCode, StoreCategory, Tone } from "@/lib/ekonomka/types";
 import { setActiveLanguage, useT } from "@/lib/ekonomka/i18n";
 import { PrivacyModal } from "./privacy-policy";
+import { BrandMark } from "./brand-mark";
 import { StoreMark, btnPrimary, btnSecondary, fieldClass } from "./ui";
 
 type Step = "language" | "region" | "country" | "money" | "shops";
@@ -58,30 +60,23 @@ export function Onboarding() {
       const next = { ...current, settings: { ...current.settings, onboarded: true, language } };
       return acceptPrivacy(next);
     });
-    if (radar) void allowLocation(true);
+    if (radar) void allowLocation();
   }
 
-  async function allowLocation(alreadyFinishing = false) {
+  async function allowLocation() {
     if (!agreed()) return;
-    if (typeof navigator === "undefined" || !navigator.geolocation) {
-      toast(t("onb.toast.noGeo"));
-      if (!alreadyFinishing) finish(null, t(`country.${country}`));
+    const result = await requestDeviceLocation();
+    if (result.ok) {
+      const placeName = await resolveLocality(country, result.fix.lat, result.fix.lng, language);
+      finish({ lat: result.fix.lat, lng: result.fix.lng }, placeName, result.fix.accuracy, "granted");
       return;
     }
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const anchor = { lat: position.coords.latitude, lng: position.coords.longitude };
-        finish(anchor, t("onb.nearYou"), position.coords.accuracy);
-      },
-      () => {
-        toast(t("onb.toast.geoDenied"));
-        finish(null, t(`country.${country}`) === `country.${country}` ? country : t(`country.${country}`));
-      },
-      { enableHighAccuracy: false, timeout: 8000 },
-    );
+    if (result.reason === "denied" || result.reason === "unsupported") toast(result.reason === "denied" ? t("onb.toast.geoDenied") : t("onb.toast.noGeo"));
+    const label = t(`country.${country}`);
+    finish(null, label === `country.${country}` ? country : label, null, result.reason === "denied" ? "denied" : "skipped");
   }
 
-  function finish(anchor: { lat: number; lng: number } | null, placeName: string, accuracy: number | null = null) {
+  function finish(anchor: { lat: number; lng: number } | null, placeName: string, accuracy: number | null = null, geoChoice: "granted" | "denied" | "skipped" = "skipped") {
     if (!agreed()) return;
     if (!picked.length && customs.length === 0) {
       toast(t("onb.toast.pickShop"));
@@ -129,18 +124,23 @@ export function Onboarding() {
       });
       next = { ...next, settings: { ...next.settings, anchor, placeName, languageSet: true, regionSet: true, currencyChosen: true } };
       for (const custom of customs) next = addStore(next, custom);
-      replace(acceptPrivacy(stamp(next)));
+      replace(withGeoChoice(acceptPrivacy(stamp(next)), geoChoice));
       return;
     }
     let next = applySetup(state, draft);
     for (const custom of customs) next = addStore(next, custom);
-    replace(acceptPrivacy(stamp(next)));
+    replace(withGeoChoice(acceptPrivacy(stamp(next)), geoChoice));
+  }
+
+  function withGeoChoice(next: ReturnType<typeof buildSeed>, geoChoice: "granted" | "denied" | "skipped") {
+    if (geoChoice === "skipped") return next;
+    return setConsents(next, { geo: geoChoice === "granted", cookies: next.settings.consentCookies, data: next.settings.consentData });
   }
 
   return (
     <main className="mx-auto w-full max-w-xl overflow-x-hidden px-4 pt-4 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6 md:px-8">
       <img src="/brand/ekonomka-hero.jpg" alt={t("brand.alt")} className="h-36 w-full rounded-card bg-card object-contain" />
-      <p className="mt-4 text-sm font-bold tracking-wide text-primary uppercase">Ekonomka</p>
+      <BrandMark className="mt-4" />
       <h1 className="font-display text-4xl leading-none">{t("brand.title")}</h1>
       <p className="mt-2 text-sm text-muted">{t("brand.tagline")}</p>
 

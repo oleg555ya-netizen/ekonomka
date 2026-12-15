@@ -1,27 +1,76 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Link } from "@tanstack/react-router";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
+import { useCanGoBack, useNavigate, useRouter } from "@tanstack/react-router";
 import { LocateFixed, MapPinned, Navigation } from "lucide-react";
 import { toast } from "sonner";
-import { activeDeals, dealScore, dealToBase, nearby, onShoppingList, priceBadges, unitPrice } from "@/lib/ekonomka/analytics";
-import { citiesFor, cityLabel, displayCity } from "@/lib/ekonomka/catalog";
+import { activeDeals, dealScore, dealToBase, mapCenter, nearby, onShoppingList } from "@/lib/ekonomka/analytics";
+import { areaKey, citiesFor, nearestCity, type Place } from "@/lib/ekonomka/catalog";
 import { useCart } from "@/lib/ekonomka/context";
-import { addToList, rememberPlace, restoreSavedPlace, setDistanceUnit, setRadius } from "@/lib/ekonomka/mutate";
+import { requestDeviceLocation, resolveLocality } from "@/lib/ekonomka/geo";
+import { addToList, rememberPlace, restoreSavedPlace, setConsents, setDistanceUnit, setRadius } from "@/lib/ekonomka/mutate";
+import { majorMoney } from "@/lib/ekonomka/deal-cards";
 import { round2 } from "@/lib/ekonomka/ids";
-import { formatDistance, formatMoney, formatRadius, prefersMetricDistance } from "@/lib/ekonomka/money";
+import { formatDistance, formatMoney, formatRadius, prefersMetricDistance, toBase } from "@/lib/ekonomka/money";
 import { getLanguage, localizeCity, useT } from "@/lib/ekonomka/i18n";
 import { getDealsView, setDealsView, subscribeDealsView, takeRadarArm } from "@/lib/ekonomka/nav";
 import { categoryForLine } from "@/lib/ekonomka/quick-catalog";
+import type { Tone } from "@/lib/ekonomka/types";
+import { RadarStores } from "./radar-stores";
 import { useSheet } from "./sheet-context";
-import { PageHeader, StoreMark, buzz, chipOff, chipOn } from "./ui";
+import { BrandMark } from "./brand-mark";
+import { buzz, chipOff, chipOn } from "./ui";
+
+function knownPlace(country: string, query: string, lang: string): Place | null {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return null;
+  return (
+    citiesFor(country).find((city) => {
+      const names = [city.city, localizeCity(city.city, lang), localizeCity(city.city, lang, "from")];
+      return names.some((name) => name.trim().toLowerCase() === needle);
+    }) ?? null
+  );
+}
+
+async function findTypedCity(query: string, country: string, lang: string) {
+  const known = knownPlace(country, query, lang);
+  if (known) return { lat: known.lat, lng: known.lng, placeName: known.city };
+  const url = new URL("https://nominatim.openstreetmap.org/search");
+  url.searchParams.set("format", "jsonv2");
+  url.searchParams.set("limit", "5");
+  url.searchParams.set("q", query);
+  url.searchParams.set("countrycodes", country.toLowerCase());
+  url.searchParams.set("accept-language", lang);
+  const response = await fetch(url);
+  if (!response.ok) return null;
+  const rows = (await response.json()) as { lat?: string; lon?: string; type?: string; class?: string }[];
+  const hits = rows
+    .map((row) => {
+      const lat = Number(row.lat);
+      const lng = Number(row.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+      const cityish = row.type === "city" || row.type === "administrative" || row.class === "place" ? 1 : 0;
+      return { lat, lng, cityish };
+    })
+    .filter((row): row is { lat: number; lng: number; cityish: number } => row != null)
+    .sort((a, b) => b.cityish - a.cityish);
+  const hit = hits[0];
+  if (!hit) return null;
+  const near = nearestCity(country, hit.lat, hit.lng, 12);
+  if (near) return { lat: near.lat, lng: near.lng, placeName: near.city };
+  return { lat: hit.lat, lng: hit.lng, placeName: query.trim() };
+}
 
 export function DealsView({ embedded = false }: { embedded?: boolean }) {
   const { state, update } = useCart();
   const { open } = useSheet();
   const t = useT();
+  const router = useRouter();
+  const navigate = useNavigate();
+  const canBack = useCanGoBack();
   const view = useSyncExternalStore(subscribeDealsView, getDealsView, getDealsView);
+  const [placeOpen, setPlaceOpen] = useState(false);
   const now = useMemo(() => Date.now(), [state]);
-  const [onlyMine, setOnlyMine] = useState(true);
-  const [mapFilter, setMapFilter] = useState<"all" | "mine" | "favorites">("mine");
+  const [onlyMine, setOnlyMine] = useState(false);
+  const [mapFilter, setMapFilter] = useState<"all" | "mine" | "favorites">("all");
   const [selected, setSelected] = useState<string | null>(null);
   const imperial = !prefersMetricDistance(state.settings);
   const radiusKm = state.settings.radiusMeters / 1000;
@@ -36,19 +85,32 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
   );
   const visible = onlyMine ? deals.filter((item) => item.score > 0) : deals;
   const shown = visible;
+  const counts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const deal of activeDeals(state, now)) {
+      if (!nearIds.has(deal.storeId)) continue;
+      map.set(deal.storeId, (map.get(deal.storeId) ?? 0) + 1);
+    }
+    return map;
+  }, [state, now, nearIds]);
   const pins = useMemo(
     () =>
       nearby(state, radiusKm).filter(({ store }) => {
+        if ((counts.get(store.id) ?? 0) < 1) return false;
         if (mapFilter === "favorites") return store.preferred;
         if (mapFilter === "mine") return deals.some((item) => item.score > 0 && item.deal.storeId === store.id);
         return true;
       }),
-    [state, radiusKm, mapFilter, deals],
+    [state, radiusKm, mapFilter, deals, counts],
   );
   const [locating, setLocating] = useState(false);
   const [geoNote, setGeoNote] = useState<string | null>(null);
+  const center = useMemo(() => mapCenter(state), [state]);
+  const shownCity = center.city ? localizeCity(center.city, getLanguage()) : "";
+  const [cityDraft, setCityDraft] = useState(shownCity);
   const cities = useMemo(() => citiesFor(state.settings.country), [state.settings.country]);
   const alive = useRef(true);
+  const cityRef = useRef<HTMLInputElement>(null);
   alive.current = true;
   useEffect(() => {
     alive.current = true;
@@ -59,18 +121,27 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
   useEffect(() => {
     if (typeof window !== "undefined" && window.isSecureContext === false) setGeoNote(t("deals.geoInsecure"));
   }, [t]);
+  useEffect(() => {
+    setCityDraft(shownCity);
+  }, [shownCity]);
+  useEffect(() => {
+    if (placeOpen) cityRef.current?.focus();
+  }, [placeOpen]);
   const chosen = pins.find((item) => item.store.id === selected) ?? pins[0];
   const chosenDeals = chosen ? (mapFilter === "all" ? deals : shown).filter((item) => item.deal.storeId === chosen.store.id) : [];
   const radiusLabel = formatRadius(state.settings.radiusMeters, state.settings.distanceUnit, imperial);
 
   useEffect(() => {
     if (!takeRadarArm()) return;
-    locate(false);
-    // Language changes must not request a new fix. The arm is consumed once.
+    if (typeof window !== "undefined" && window.isSecureContext === false) return;
+    if (state.settings.lastFix?.source === "manual") return;
+    const decidedOff = Boolean(state.settings.consentGeoAt) && !state.settings.consentGeo;
+    if (!decidedOff) void locate();
+    // The arm is consumed once. A later language change must not ask again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.settings.country]);
 
-  function addDeal(productId: string, storeId: string, paid: number, regular: number) {
+  function addDeal(productId: string, storeId: string | undefined, paid: number, regular: number) {
     const product = state.products.find((entry) => entry.id === productId);
     const safePaid = Number.isFinite(paid) && paid > 0 ? round2(paid) : 0;
     const safeRegular = Number.isFinite(regular) && regular > 0 ? round2(regular) : null;
@@ -82,7 +153,7 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
         paidUnit: safePaid,
         priceUnset: safePaid <= 0,
         regularUnit: safeRegular,
-        storeId,
+        storeId: storeId || undefined,
         reason: "discount",
         unit: product?.unit,
         categoryId: categoryForLine({ productId, catalogId: product?.catalogId }, product?.categoryId),
@@ -100,177 +171,177 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
     if (key !== "deals.geoInsecure") toast(t(key));
   }
 
-  function locate(force: boolean) {
-    if (!state.settings.consentGeo) {
-      toast(t("deals.geoNeedConsent"));
-      return;
-    }
-    if (typeof navigator === "undefined" || !navigator.geolocation) {
-      keepSavedPlace("deals.noGeo");
-      return;
-    }
-    if (typeof window !== "undefined" && window.isSecureContext === false) {
-      keepSavedPlace("deals.geoInsecure");
-      return;
-    }
+  async function locate() {
     setLocating(true);
-    let settled = false;
-    const watchdog = window.setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      keepSavedPlace("deals.geoTimeout");
-    }, 14000);
-    const finish = (apply: () => void) => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(watchdog);
-      apply();
-    };
-    try {
-      navigator.geolocation.getCurrentPosition(
-        (position) => finish(() => {
-          if (!alive.current) return;
-          setLocating(false);
-          const lat = position.coords.latitude;
-          const lng = position.coords.longitude;
-          if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-            keepSavedPlace("deals.geoUnavailable");
-            return;
-          }
-          update((current) => {
-            const saved = current.settings.lastFix;
-            if (!force && saved?.source === "manual" && saved.country === current.settings.country) return current;
-            return rememberPlace(current, {
-              lat,
-              lng,
-              accuracy: position.coords.accuracy,
-              source: "gps",
-              country: current.settings.country,
-              placeName: cityLabel(current.settings.country, lat, lng, current.settings.placeName),
-            });
-          });
-          setDealsView("map");
-          toast(t("deals.centered"));
-        }),
-        (error) => finish(() => {
-          const key = error.code === 1 ? "deals.denied" : error.code === 3 ? "deals.geoTimeout" : "deals.geoUnavailable";
-          keepSavedPlace(key);
-        }),
-        { enableHighAccuracy: true, timeout: 12000, maximumAge: 120000 },
-      );
-    } catch {
-      finish(() => keepSavedPlace("deals.geoUnavailable"));
+    const result = await requestDeviceLocation();
+    if (!alive.current) return;
+    setLocating(false);
+    if (!result.ok) {
+      if (result.reason === "denied") {
+        update((current) => setConsents(current, { geo: false, cookies: current.settings.consentCookies, data: current.settings.consentData }));
+      }
+      const key = result.reason === "denied"
+        ? "deals.denied"
+        : result.reason === "timeout"
+          ? "deals.geoTimeout"
+          : result.reason === "insecure"
+            ? "deals.geoInsecure"
+            : result.reason === "unsupported"
+              ? "deals.noGeo"
+              : "deals.geoUnavailable";
+      keepSavedPlace(key);
+      return;
     }
+    const { lat, lng, accuracy } = result.fix;
+    const country = state.settings.country;
+    const placeName = await resolveLocality(country, lat, lng, getLanguage());
+    if (!alive.current) return;
+    update((current) => {
+      const allowed = setConsents(current, { geo: true, cookies: current.settings.consentCookies, data: current.settings.consentData });
+      return rememberPlace(allowed, {
+        lat,
+        lng,
+        accuracy,
+        source: "gps",
+        country: allowed.settings.country,
+        placeName,
+      });
+    });
+    setGeoNote(null);
+    toast(t("deals.centered"));
+  }
+
+  function leave() {
+    if (placeOpen) {
+      setPlaceOpen(false);
+      return;
+    }
+    if (canBack) router.history.back();
+    else void navigate({ to: "/" });
+  }
+
+  async function applyCity() {
+    const query = cityDraft.trim();
+    if (!query) return;
+    const found = await findTypedCity(query, state.settings.country, getLanguage());
+    if (!alive.current) return;
+    if (!found) {
+      toast(t("deals.cityUnknown"));
+      return;
+    }
+    update((current) => rememberPlace(current, {
+      lat: found.lat,
+      lng: found.lng,
+      accuracy: null,
+      source: "manual",
+      country: current.settings.country,
+      placeName: found.placeName,
+    }));
+    setGeoNote(null);
+    toast(t("deals.placeSaved"));
+  }
+
+  async function pinPlace(lat: number, lng: number) {
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    const placeName = await resolveLocality(state.settings.country, lat, lng, getLanguage());
+    if (!alive.current) return;
+    update((current) => rememberPlace(current, {
+      lat,
+      lng,
+      accuracy: null,
+      source: "manual",
+      country: current.settings.country,
+      placeName,
+    }));
+    setGeoNote(null);
+    toast(t("deals.placeSaved"));
   }
 
   return (
     <div className={embedded ? "grid gap-3" : "mx-auto grid w-full gap-3 overflow-x-hidden px-4 pt-4 pb-32 sm:px-6 md:px-8"}>
-      {embedded ? null : <PageHeader kicker={t("deals.kicker")} title={t("deals.title")} />}
-      <div className="flex items-center gap-2">
-        <div className="min-w-0 flex-1">
-          <p className="min-w-0 break-words text-sm font-bold">{localizeCity(displayCity(
-            state.settings.country,
-            state.settings.lastFix?.country === state.settings.country ? state.settings.lastFix.placeName || state.settings.placeName : state.settings.placeName,
-            state.settings.anchor ?? (state.settings.lastFix?.country === state.settings.country ? state.settings.lastFix : null),
-          ), getLanguage())} · {radiusLabel}</p>
-          <label className="mt-1 grid gap-1 text-sm font-bold">
-            {t("deals.pickCity")}
-            <select
-              className="h-8 w-full rounded-full bg-card px-2 text-sm font-bold"
-              value={cities.some((city) => city.city === state.settings.placeName) ? state.settings.placeName : ""}
-              onChange={(event) => {
-                const city = cities.find((item) => item.city === event.target.value);
-                if (!city) return;
-                update((current) => rememberPlace(current, {
-                  lat: city.lat,
-                  lng: city.lng,
-                  accuracy: null,
-                  source: "manual",
-                  country: current.settings.country,
-                  placeName: city.city,
-                }));
-                setGeoNote(null);
-              }}
-            >
-              {cities.some((city) => city.city === state.settings.placeName) ? null : <option value="">{localizeCity(state.settings.placeName, getLanguage()) || t("deals.pickCity")}</option>}
-              {cities.map((city) => (
-                <option key={city.city} value={city.city}>{localizeCity(city.city, getLanguage())}</option>
-              ))}
-            </select>
-          </label>
-        </div>
-        <button type="button" className="tap shrink-0" onClick={() => locate(true)} disabled={locating} aria-label={locating ? t("deals.locating") : t("deals.refresh")}>
-          <LocateFixed className="size-4" /> {locating ? t("deals.locating") : t("deals.refresh")}
+      <BrandMark />
+      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2">
+        <button type="button" className="inline-flex min-h-11 items-center font-bold" onClick={leave}>
+          {t("common.back")}
+        </button>
+        <h1 className="min-w-0 truncate text-center font-display text-2xl leading-none">{placeOpen ? t("deals.pickCity") : t("deals.radar")}</h1>
+        <button type="button" className="inline-flex min-h-11 items-center gap-1 font-bold" onClick={() => void locate()} disabled={locating} aria-label={locating ? t("deals.locating") : t("deals.refresh")}>
+          <LocateFixed className="size-4 shrink-0" aria-hidden />
+          <span>{locating ? t("deals.locating") : t("deals.refresh")}</span>
         </button>
       </div>
-      {geoNote ? <p className="text-sm font-semibold text-muted">{geoNote}</p> : null}
+      {placeOpen ? (
+        <div className="grid gap-3">
+          <label className="grid gap-2 text-sm font-bold">
+            {t("deals.pickCity")}
+            <input
+              ref={cityRef}
+              className="h-11 w-full rounded-full border border-line bg-card px-3 text-sm font-bold"
+              list="radar-cities"
+              value={cityDraft}
+              placeholder={t("deals.cityWrite")}
+              aria-label={t("deals.cityWrite")}
+              onChange={(event) => setCityDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                void applyCity();
+              }}
+            />
+            <datalist id="radar-cities">
+              {cities.map((city) => (
+                <option key={city.city} value={localizeCity(city.city, getLanguage())} />
+              ))}
+            </datalist>
+            <button type="button" className="inline-flex min-h-11 w-full items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink" onClick={() => void applyCity()}>
+              {t("deals.cityUse")}
+            </button>
+          </label>
+          {geoNote ? <p className="text-sm leading-snug font-semibold break-words text-pretty text-muted">{geoNote}</p> : null}
+        </div>
+      ) : (
+        <>
+      <button type="button" className="min-h-11 text-left text-sm leading-snug font-bold break-words" onClick={() => setPlaceOpen(true)}>
+        {shownCity ? `${localizeCity(center.city, getLanguage(), "from")} · ` : ""}{radiusLabel}
+      </button>
+      <p className="text-sm leading-snug break-words text-pretty text-muted">{t("deals.how")}</p>
       <div className="grid grid-cols-2 gap-2">
-        <button type="button" className={view === "list" ? `${chipOn} w-full` : `${chipOff} w-full`} onClick={() => setDealsView("list")}>
+        <button type="button" className={`${view === "list" ? chipOn : chipOff} w-full px-2 text-sm! whitespace-normal`} onClick={() => setDealsView("list")}>
           {t("deals.list")}
         </button>
-        <button type="button" className={view === "map" ? `${chipOn} w-full` : `${chipOff} w-full`} onClick={() => setDealsView("map")}>
-          <MapPinned className="mr-1 inline size-4" /> {t("deals.locations")}
+        <button type="button" className={`${view === "map" ? chipOn : chipOff} w-full gap-2 px-2 text-sm! whitespace-normal`} onClick={() => setDealsView("map")}>
+          <MapPinned className="size-4 shrink-0" aria-hidden />
+          {t("deals.locations")}
         </button>
       </div>
       {view === "list" ? (
         <>
-          <div className="flex gap-2">
-            <button type="button" className={onlyMine ? chipOn : chipOff} onClick={() => setOnlyMine(true)}>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" className={`${onlyMine ? chipOn : chipOff} w-full px-2 text-sm! whitespace-normal`} onClick={() => setOnlyMine(true)}>
               {t("deals.forMe")}
             </button>
-            <button type="button" className={onlyMine ? chipOff : chipOn} onClick={() => setOnlyMine(false)}>
+            <button type="button" className={`${onlyMine ? chipOff : chipOn} w-full px-2 text-sm! whitespace-normal`} onClick={() => setOnlyMine(false)}>
               {t("deals.allNearby")}
             </button>
           </div>
-          {!visible.length ? <p className="text-sm text-muted">{t("deals.fallback")}</p> : null}
-          <ul className="grid gap-2 md:grid-cols-2 lg:grid-cols-3">
-            {shown.map(({ deal }) => {
-              const store = state.stores.find((item) => item.id === deal.storeId);
-              const product = state.products.find((item) => item.id === deal.productId);
-              const prices = dealToBase(deal, state.settings.currency);
-              const per = product ? unitPrice(prices.promo, product, state.settings.unitSystem, deal.offerVolume) : null;
-              const badges = priceBadges(state, deal.productId, now, deal.promo, deal.currency, deal.offerVolume);
-              return (
-                <li key={deal.id} className="rounded-card bg-card p-3 shadow-card">
-                  <div className="flex items-start gap-3">
-                    <StoreMark name={store?.name ?? t("common.shop")} tone="mist" />
-                    <div className="min-w-0 flex-1">
-                      <p className="font-bold">{t(`item.${deal.productId}`) === `item.${deal.productId}` ? product?.name ?? deal.productId : t(`item.${deal.productId}`)}</p>
-                      <p className="break-words text-sm text-muted">{store?.name}</p>
-                      <p className="mt-1 font-bold">
-                        <span>{formatMoney(prices.promo, state.settings.currency)}</span>{" "}
-                        <span className="text-sm font-semibold text-muted line-through">{formatMoney(prices.regular, state.settings.currency)}</span>
-                      </p>
-                      {per ? <p className="text-sm text-muted">{formatMoney(per.value, state.settings.currency)} / {t(`unit.${per.per}`)}</p> : null}
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        {deal.sponsored ? <span className="rounded-full bg-line px-2 py-0.5 text-sm font-bold">{t("common.ad")}</span> : null}
-                        {badges.best ? <span className="rounded-full bg-primary-soft px-2 py-0.5 text-sm font-bold text-primary">{t("deals.best")}</span> : null}
-                        {badges.pricey ? <span className="rounded-full bg-alert-soft px-2 py-0.5 text-sm font-bold text-alert">{t("deals.pricey", { unit: t(`unit.${per?.per ?? "kg"}`) })}</span> : null}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="mt-3 grid grid-cols-2 gap-2">
-                    <button type="button" className="h-11 rounded-full bg-accent font-bold text-paper" onClick={() => addDeal(deal.productId, deal.storeId, prices.promo, prices.regular)}>
-                      {t("common.add")}
-                    </button>
-                    {deal.affiliateUrl ? (
-                      <a className={`${chipOff} w-full`} href={deal.affiliateUrl} target="_blank" rel="noreferrer">
-                        {t("deals.partner")}
-                      </a>
-                    ) : (
-                      <Link to="/pantry/$productId" params={{ productId: deal.productId }} className={`${chipOff} w-full`}>
-                        {t("deals.book")}
-                      </Link>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+          <RadarStores
+            state={state}
+            now={now}
+            imperial={imperial}
+            onlyMine={onlyMine}
+            onAdd={(offer) => {
+              const money = state.settings.currency;
+              const promo = round2(toBase(majorMoney(offer.promoCents), offer.currency, money));
+              const regular = round2(toBase(majorMoney(offer.regularCents), offer.currency, money));
+              addDeal(offer.productId, offer.storeId.startsWith("area:") ? undefined : offer.storeId, promo, regular);
+            }}
+            onWiden={() => update((current) => setRadius(current, Math.min(50, current.settings.radiusMeters / 1000 + 5)))}
+            onFixPlace={() => setPlaceOpen(true)}
+          />
         </>
       ) : (
         <>
-          <div className="flex flex-wrap gap-2">
+          <div className="grid grid-cols-3 gap-2">
             {(
               [
                 ["mine", "deals.mine"],
@@ -278,25 +349,23 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
                 ["favorites", "deals.favorites"],
               ] as const
             ).map(([id, label]) => (
-              <button key={id} type="button" aria-pressed={mapFilter === id} className={`${mapFilter === id ? chipOn : chipOff} shrink-0`} onClick={() => setMapFilter(id)}>
+              <button key={id} type="button" aria-pressed={mapFilter === id} className={`${mapFilter === id ? chipOn : chipOff} w-full px-2 text-sm! whitespace-normal`} onClick={() => setMapFilter(id)}>
                 {t(label)}
               </button>
             ))}
           </div>
-          <label className="grid gap-1 text-sm font-bold">
-            <span className="flex items-center justify-between gap-2">
-              {t("deals.radius", { distance: radiusLabel })}
-              <select
-                aria-label={t("set.distance")}
-                className="h-8 rounded-full bg-card px-2 text-sm font-bold"
-                value={state.settings.distanceUnit}
-                onChange={(event) => update((current) => setDistanceUnit(current, event.target.value as typeof state.settings.distanceUnit))}
-              >
-                {(["auto", "km", "mi", "yd"] as const).map((unit) => (
-                  <option key={unit} value={unit}>{unit === "auto" ? t("common.any") : t(`unit.${unit}`)}</option>
-                ))}
-              </select>
-            </span>
+          <label className="grid gap-2 text-sm font-bold">
+            <span className="break-words">{t("deals.radius", { distance: radiusLabel })}</span>
+            <select
+              aria-label={t("set.distance")}
+              className="h-11 w-fit max-w-full rounded-full border border-line bg-card px-3 text-sm font-bold"
+              value={state.settings.distanceUnit}
+              onChange={(event) => update((current) => setDistanceUnit(current, event.target.value as typeof state.settings.distanceUnit))}
+            >
+              {(["auto", "km", "mi", "yd"] as const).map((unit) => (
+                <option key={unit} value={unit}>{unit === "auto" ? t("common.any") : t(`unit.${unit}`)}</option>
+              ))}
+            </select>
             <input
               type="range"
               min={0.5}
@@ -307,38 +376,51 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
               style={{ accentColor: "var(--color-primary)" }}
             />
           </label>
-          <RadiusMap
+          <LiveRadiusMap
+            lat={center.lat}
+            lng={center.lng}
             radiusKm={radiusKm}
-            pins={pins.map(({ store, km }) => ({
-              id: store.id,
-              name: store.name,
-              km,
-              count: deals.filter((item) => item.deal.storeId === store.id).length,
-            }))}
+            language={getLanguage()}
+            pins={pins.flatMap(({ store }) => {
+              if (store.lat == null || store.lng == null) return [];
+              const dir = areaKey(store.address);
+              return [{
+                id: store.id,
+                name: dir ? `${store.name} · ${t(`deals.dir.${dir}`)}` : store.name,
+                lat: store.lat,
+                lng: store.lng,
+                tone: store.tone,
+                count: counts.get(store.id) ?? 0,
+              }];
+            })}
             selected={chosen?.store.id ?? null}
             onSelect={setSelected}
+            onPick={(lat, lng) => void pinPlace(lat, lng)}
           />
+          <p className="text-sm font-bold text-muted">{t("deals.mapPick")}</p>
           {chosen ? (
             <section className="rounded-card bg-card p-3 shadow-card">
               <p className="break-words font-bold">{chosen.store.name}</p>
               <p className="text-sm text-muted">
-                {formatDistance(chosen.km, imperial)} · {t("deals.hours")} · {chosen.store.address}
+                {formatDistance(chosen.km, imperial)} · {t("deals.hours")}
+                {areaKey(chosen.store.address) ? ` · ${t(`deals.dir.${areaKey(chosen.store.address)}`)}` : chosen.store.address ? ` · ${chosen.store.address}` : ""}
               </p>
-              <div className="mt-3 grid grid-cols-2 gap-2">
+              <div className={`mt-3 grid gap-2 ${chosen.store.lat != null && chosen.store.lng != null && state.loyaltyCards.some((card) => card.storeId === chosen.store.id) ? "grid-cols-2" : "grid-cols-1"}`}>
                 {chosen.store.lat != null && chosen.store.lng != null ? (
                   <a
-                    className={`${chipOff} w-full gap-1`}
+                    className={`${chipOff} relative w-full`}
                     href={`https://www.google.com/maps/dir/?api=1&destination=${chosen.store.lat},${chosen.store.lng}`}
                     target="_blank"
                     rel="noreferrer"
                   >
-                    <Navigation className="size-4" /> {t("deals.directions")}
+                    <Navigation className="absolute left-3 size-4" aria-hidden />
+                    <span className="px-5 text-center">{t("deals.directions")}</span>
                   </a>
                 ) : null}
                 {state.loyaltyCards.some((card) => card.storeId === chosen.store.id) ? (
                   <button
                     type="button"
-                    className={`${chipOn} w-full`}
+                    className={`${chipOff} w-full`}
                     onClick={() => {
                       const card = state.loyaltyCards.find((item) => item.storeId === chosen.store.id);
                       if (card) open({ id: "card", cardId: card.id });
@@ -357,7 +439,7 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
                         <span className="block truncate">{t(`item.${deal.productId}`) === `item.${deal.productId}` ? deal.productId : t(`item.${deal.productId}`)}</span>
                         {deal.sponsored ? <span className="mt-1 block text-muted">{t("common.ad")}</span> : null}
                       </span>
-                      <button type="button" className="h-10 shrink-0 rounded-full bg-primary px-3 text-sm font-bold text-paper" onClick={() => addDeal(deal.productId, deal.storeId, prices.promo, prices.regular)}>
+                      <button type="button" className="inline-flex h-10 shrink-0 items-center justify-center rounded-full bg-accent px-3 text-center text-sm font-bold text-paper" onClick={() => addDeal(deal.productId, deal.storeId, prices.promo, prices.regular)}>
                         {formatMoney(prices.promo, state.settings.currency)}
                       </button>
                     </li>
@@ -367,57 +449,50 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
               </ul>
             </section>
           ) : (
-            <p className="text-sm text-muted">{t("deals.noneRadius")}</p>
+            <div className="grid gap-2">
+              <p className="text-sm text-muted">{counts.size === 0 ? (nearIds.size === 0 ? t("deals.noneRadius") : t("deals.noneDeals")) : t("deals.nonePin")}</p>
+              {counts.size === 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="inline-flex min-h-11 items-center whitespace-nowrap rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink" onClick={() => update((current) => setRadius(current, Math.min(50, current.settings.radiusMeters / 1000 + 5)))}>
+                    {t("deals.widen")}
+                  </button>
+                  <button type="button" className="inline-flex min-h-11 items-center whitespace-nowrap rounded-full border border-line bg-card px-3 text-sm font-bold" onClick={() => setPlaceOpen(true)}>
+                    {t("deals.fixPlace")}
+                  </button>
+                </div>
+              ) : null}
+            </div>
           )}
+        </>
+      )}
         </>
       )}
     </div>
   );
 }
 
-function RadiusMap({
-  radiusKm,
-  pins,
-  selected,
-  onSelect,
-}: {
+type MapViewProps = {
+  lat: number;
+  lng: number;
   radiusKm: number;
-  pins: { id: string; name: string; km: number; count: number }[];
+  pins: { id: string; name: string; lat: number; lng: number; tone: Tone; count: number }[];
   selected: string | null;
   onSelect: (id: string) => void;
-}) {
-  const t = useT();
-  return (
-    <div className="relative h-80 overflow-hidden rounded-card bg-primary-soft">
-      <div className="absolute top-1/2 left-1/2 h-4/5 w-4/5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-primary/40 bg-card/50" />
-      <div className="absolute top-1/2 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2">
-        <span className="grid size-4 place-items-center rounded-full bg-accent ring-4 ring-accent-soft" />
-      </div>
-      {pins.map((pin) => {
-        const angle = hash(pin.id);
-        const reach = Math.min(0.92, pin.km / Math.max(radiusKm, 0.1));
-        const left = 50 + Math.cos(angle) * reach * 38;
-        const top = 50 + Math.sin(angle) * reach * 38;
-        const on = pin.id === selected;
-        return (
-          <button
-            key={pin.id}
-            type="button"
-            onClick={() => onSelect(pin.id)}
-            className={`absolute z-20 -translate-x-1/2 -translate-y-full rounded-full px-2 py-1 text-sm font-bold ${on ? "bg-ink text-paper" : "bg-card text-ink"}`}
-            style={{ left: `${left}%`, top: `${top}%` }}
-          >
-            {pin.name.split(" ")[0]} · {pin.count}
-          </button>
-        );
-      })}
-      <p className="absolute bottom-2 left-3 text-sm font-bold text-muted">{t("deals.you")}</p>
-    </div>
-  );
-}
+  onPick: (lat: number, lng: number) => void;
+  language: string;
+};
 
-function hash(value: string) {
-  let h = 0;
-  for (const char of value) h = (h * 33 + char.charCodeAt(0)) >>> 0;
-  return (h % 360) * (Math.PI / 180);
+function LiveRadiusMap(props: MapViewProps) {
+  const [View, setView] = useState<ComponentType<MapViewProps> | null>(null);
+  useEffect(() => {
+    let live = true;
+    void import("./radius-map").then((mod) => {
+      if (live) setView(() => mod.RadiusMap);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!View) return <div className="h-80 rounded-card border border-line bg-primary-soft" />;
+  return <View {...props} />;
 }

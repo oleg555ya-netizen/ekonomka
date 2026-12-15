@@ -1,5 +1,5 @@
 import { normalizeName } from "./ids";
-import type { Unit } from "./types";
+import type { ListStop, Unit } from "./types";
 
 export const CATALOG_LANGS = ["en", "uk", "ru", "de", "pl", "fr", "es", "it", "cs", "nl"] as const;
 export type CatalogLang = (typeof CATALOG_LANGS)[number];
@@ -327,6 +327,43 @@ export function guessGroup(name: string): QuickGroup {
     if (hints.some((hint) => key.includes(normalizeName(hint)))) return group;
   }
   return "pantry";
+}
+
+const FOOD_GROUPS = new Set(["produce", "dairy", "meat", "fish", "bakery", "pantry", "canned", "snacks", "frozen", "drinks", "diet"]);
+const HOME_GROUPS = new Set(["home", "paper", "housewares"]);
+const CARE_GROUPS = new Set(["care", "pharmacy", "clothing"]);
+
+export type TripBucket = "groceries" | "home" | "care" | "auto" | "other";
+
+export const LIST_STOPS: ListStop[] = ["shop", "fuel", "barber", "cafe", "other"];
+
+export function defaultStop(bucket: TripBucket): ListStop {
+  if (bucket === "auto") return "fuel";
+  if (bucket === "other") return "other";
+  return "shop";
+}
+
+export function stopFor(item: { stop?: string; categoryId?: string; catalogId?: string; customName?: string; productId?: string }, name = ""): ListStop {
+  if (item.stop === "shop" || item.stop === "fuel" || item.stop === "barber" || item.stop === "cafe" || item.stop === "other") return item.stop;
+  return defaultStop(tripBucket(item, name));
+}
+
+export function isPlannedReturn(item: { categoryId?: string }) {
+  return item.categoryId === "return" || item.categoryId === "deposit";
+}
+
+export function tripBucket(item: { categoryId?: string; catalogId?: string; customName?: string; productId?: string }, name = ""): TripBucket {
+  const id = item.categoryId;
+  if (id === "transport" || id === "auto") return "auto";
+  if (id === "home" || id === "household") return "home";
+  if (id === "care" || id === "beauty" || id === "health" || id === "pharmacy" || id === "pets") return "care";
+  if (id === "groceries" || id === "pantry" || id === "dining" || id === "coffee") return "groceries";
+  if (id === "personal" || id === "other") return "other";
+  const section = sectionOf(item, name);
+  if (FOOD_GROUPS.has(section)) return "groceries";
+  if (HOME_GROUPS.has(section)) return "home";
+  if (CARE_GROUPS.has(section)) return "care";
+  return "other";
 }
 
 export function sectionOf(item: { catalogId?: string; categoryId?: string; customName?: string; productId?: string }, name = "") {

@@ -1,5 +1,6 @@
-import { AFFILIATES, displayCity, locateStores, placeFor, regionById } from "./catalog";
+import { AFFILIATES, alignedPlace, branchIdFor, locateStores, regionById, withBranches } from "./catalog";
 import { clamp, fromCents, lineCents, normalizeName, round2, toCents } from "./ids";
+import { isPlannedReturn } from "./quick-catalog";
 import {
   daysInclusive,
   fromUsd,
@@ -14,6 +15,7 @@ import {
   toUsd,
 } from "./money";
 import { forecastFor, purchasesOf } from "./predict";
+import { catalogCategory } from "./categories";
 import { SAMPLE_PRODUCT_IDS } from "./seed";
 import type { AppState, CurrencyCode, Deal, LedgerEntry, Product, Receipt, SpendId, UnitSystem } from "./types";
 import { HIDEABLE_SPEND } from "./types";
@@ -30,6 +32,7 @@ export type BudgetSnapshot = {
   total: number;
   spent: number;
   cart: number;
+  back: number;
   saved: number;
   available: number;
   daily: number;
@@ -88,9 +91,10 @@ export function budgetSnapshot(state: AppState, now: number): BudgetSnapshot {
   const base = fromCents(Math.round(toCents(state.settings.monthlyBudget) * factor));
   const rollover = fromCents(state.settings.rolloverEnabled ? toCents(state.settings.rolloverIn) : 0);
   const total = fromCents(toCents(base) + toCents(rollover) + toCents(income));
-  const cart = fromCents(state.list.reduce((sum, item) => sum + (item.priceUnset ? 0 : lineCents(item.paidUnit, item.quantity)), 0));
+  const cart = fromCents(state.list.reduce((sum, item) => sum + (item.priceUnset || isPlannedReturn(item) ? 0 : lineCents(item.paidUnit, item.quantity)), 0));
+  const back = fromCents(state.list.reduce((sum, item) => sum + (!isPlannedReturn(item) || item.priceUnset ? 0 : lineCents(item.paidUnit, item.quantity)), 0));
   const spentCents = toCents(spent);
-  const freeCents = toCents(total) - spentCents - toCents(cart);
+  const freeCents = toCents(total) - spentCents - toCents(cart) + toCents(back);
   const available = fromCents(freeCents);
   const daily = fromCents(freeCents > 0 ? Math.round(freeCents / daysLeft) : 0);
   let saved = 0;
@@ -98,7 +102,7 @@ export function budgetSnapshot(state: AppState, now: number): BudgetSnapshot {
     if (!inPeriod(receipt.purchasedAt, start, end)) continue;
     saved += toCents(receiptAmountToBase(receiptSaved(receipt), receipt, state.settings.currency));
   }
-  return { start, end, daysLeft, daysTotal, base, rollover, total, spent: fromCents(spentCents), cart, saved: fromCents(saved), available, daily };
+  return { start, end, daysLeft, daysTotal, base, rollover, total, spent: fromCents(spentCents), cart, back, saved: fromCents(saved), available, daily };
 }
 
 export function settlePeriods(state: AppState, now = Date.now()): AppState {
@@ -175,25 +179,49 @@ function closeOnce(state: AppState, start: Date, end: Date, factor: number, key:
   };
 }
 
-export function categoryNet(state: AppState, categoryId: SpendId, now: number, conceal = false) {
+function itemSpend(state: AppState, item: Receipt["items"][number]): string {
+  const product = state.products.find((entry) => entry.id === item.productId);
+  return catalogCategory(product?.categoryId);
+}
+
+function receiptShareCents(state: AppState, receipt: Receipt, categoryId: string) {
+  const moved = receipt.items.reduce((sum, item) => sum + (itemSpend(state, item) === "groceries" ? 0 : lineCents(item.paidUnit, item.quantity)), 0);
+  if (categoryId === "groceries") return Math.max(0, toCents(receiptPaid(receipt)) - moved);
+  return receipt.items.reduce((sum, item) => sum + (itemSpend(state, item) === categoryId ? lineCents(item.paidUnit, item.quantity) : 0), 0);
+}
+
+export function categoryReceiptRows(state: AppState, categoryId: string, now: number) {
   const { start, end } = budgetWindow(state, now);
-  let net = 0;
-  if (categoryId === "groceries") {
-    for (const receipt of state.receipts) {
-      if (!inPeriod(receipt.purchasedAt, start, end)) continue;
-      net += receiptAmountToBase(receiptPaid(receipt), receipt, state.settings.currency);
+  const rows: { receipt: Receipt; item: Receipt["items"][number]; cents: number }[] = [];
+  for (const receipt of state.receipts) {
+    if (!inPeriod(receipt.purchasedAt, start, end)) continue;
+    for (const item of receipt.items) {
+      if (itemSpend(state, item) !== categoryId) continue;
+      rows.push({ receipt, item, cents: lineCents(item.paidUnit, item.quantity) });
     }
+  }
+  return rows;
+}
+
+export function categoryNet(state: AppState, categoryId: string, now: number, conceal = false) {
+  const { start, end } = budgetWindow(state, now);
+  let cents = 0;
+  for (const receipt of state.receipts) {
+    if (!inPeriod(receipt.purchasedAt, start, end)) continue;
+    const share = receiptShareCents(state, receipt, categoryId);
+    if (share <= 0) continue;
+    cents += toCents(receiptAmountToBase(fromCents(share), receipt, state.settings.currency));
   }
   for (const entry of state.ledger ?? []) {
     if (entry.categoryId !== categoryId || !inPeriod(entry.createdAt, start, end)) continue;
     if (conceal && entry.hiddenFromHousehold) continue;
-    if (entry.entryType === "EXPENSE") net += entry.netAmount;
-    if (entry.entryType === "REFUND") net -= entry.netAmount;
+    if (entry.entryType === "EXPENSE") cents += toCents(entry.netAmount);
+    if (entry.entryType === "REFUND") cents -= toCents(entry.netAmount);
   }
-  return round2(net);
+  return fromCents(cents);
 }
 
-export function visibleLedger(state: AppState, categoryId: SpendId, conceal = false, now = Date.now()) {
+export function visibleLedger(state: AppState, categoryId: string, conceal = false, now = Date.now()) {
   const { start, end } = budgetWindow(state, now);
   return (state.ledger ?? []).filter((entry) => {
     if (entry.categoryId !== categoryId || entry.entryType === "INCOME") return false;
@@ -204,7 +232,7 @@ export function visibleLedger(state: AppState, categoryId: SpendId, conceal = fa
 }
 
 export function canHide(entry: LedgerEntry) {
-  return entry.entryType !== "INCOME" && !!entry.categoryId && HIDEABLE_SPEND.includes(entry.categoryId);
+  return entry.entryType !== "INCOME" && !!entry.categoryId && (HIDEABLE_SPEND as readonly string[]).includes(entry.categoryId);
 }
 
 export function packageStd(product: Product) {
@@ -334,12 +362,13 @@ export function activeDeals(state: AppState, now: number): Deal[] {
     let hash = 0;
     for (const char of product.id) hash = (hash * 33 + char.charCodeAt(0)) >>> 0;
     const store = choices[hash % choices.length]!;
+    const placedId = branchIdFor(store.id, store.name, product.id);
     const regularUsd = USD_REGULAR[product.id] ?? 4;
     const regular = round2(fromUsd(regularUsd, currency));
     const promoPrice = round2(regular * (1 - promo.pct));
     deals.push({
-      id: `deal_${store.id}_${product.id}`,
-      storeId: store.id,
+      id: `deal_${placedId}_${product.id}`,
+      storeId: placedId,
       productId: product.id,
       title: product.id,
       regular,
@@ -382,21 +411,18 @@ export function onShoppingList(state: AppState, productId: string) {
 export function mapCenter(state: AppState) {
   const fix = state.settings.lastFix;
   const country = state.settings.country;
-  const saved = fix && fix.country === country && Number.isFinite(fix.lat) && Number.isFinite(fix.lng)
-    ? { lat: fix.lat, lng: fix.lng }
-    : null;
-  const coords = state.settings.anchor ?? saved;
-  const city = displayCity(country, saved?.lat != null ? fix?.placeName || state.settings.placeName : state.settings.placeName, coords);
-  if (state.settings.anchor) return { ...state.settings.anchor, city };
-  if (saved) return { ...saved, city };
-  return { ...placeFor(country), city };
+  const same = Boolean(fix && fix.country === country && Number.isFinite(fix.lat) && Number.isFinite(fix.lng));
+  const placeName = (same ? fix?.placeName || state.settings.placeName : state.settings.placeName) || "";
+  const coords = state.settings.anchor ?? (same && fix ? { lat: fix.lat, lng: fix.lng } : null);
+  const aligned = alignedPlace(country, placeName, coords);
+  return { lat: aligned.lat, lng: aligned.lng, city: aligned.city };
 }
 
 export function storesOnMap(state: AppState) {
   const place = mapCenter(state);
   const country = state.settings.country;
   const local = state.stores.filter((store) => store.country === country);
-  return locateStores(local, place);
+  return withBranches(locateStores(local, place), place);
 }
 
 export function nearby(state: AppState, radiusKm: number) {
@@ -488,7 +514,7 @@ export function periodSpendBy(state: AppState, now: number, key: "category" | "s
     const parts = receipt.items.map((item) => {
       const product = state.products.find((entry) => entry.id === item.productId);
       return {
-        id: product?.categoryId ?? "other",
+        id: catalogCategory(product?.categoryId),
         weight: Math.max(0, toCents(receiptAmountToBase(item.paidUnit * item.quantity, receipt, currency))),
         count: item.quantity,
       };

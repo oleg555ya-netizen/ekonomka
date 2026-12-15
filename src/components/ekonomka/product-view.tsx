@@ -10,6 +10,7 @@ import { categoryForLine } from "@/lib/ekonomka/quick-catalog";
 import { dayWord, useT } from "@/lib/ekonomka/i18n";
 import { setCartPane } from "@/lib/ekonomka/nav";
 import { canUse } from "@/lib/ekonomka/upgrade";
+import { BrandMark } from "./brand-mark";
 import { BackButton, StatusPill, btnPrimary, btnSecondary, buzz } from "./ui";
 import { useSheet } from "./sheet-context";
 
@@ -23,7 +24,8 @@ export function ProductView({ productId }: { productId: string }) {
   if (!product) {
     return (
       <main className="px-4 pt-6">
-        <p className="font-bold">{t("product.gone")}</p>
+        <BrandMark />
+        <p className="mt-2 font-bold">{t("product.gone")}</p>
         <BackButton fallback="/list" label={t("product.back")} onIntent={() => setCartPane("stock")} />
       </main>
     );
@@ -41,6 +43,7 @@ export function ProductView({ productId }: { productId: string }) {
 
   return (
     <main className="mx-auto grid w-full gap-4 overflow-x-hidden px-4 pt-4 pb-32 sm:px-6 md:px-8 lg:grid-cols-2">
+      <BrandMark className="lg:col-span-2" />
       <BackButton fallback="/list" label={t("product.back")} className="lg:col-span-2" onIntent={() => setCartPane("stock")} />
       <div>
         <p className="text-sm font-bold tracking-wide text-muted uppercase">{product.brand}</p>

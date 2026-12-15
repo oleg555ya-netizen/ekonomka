@@ -1,16 +1,18 @@
 import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
-import { budgetSnapshot, categoryNet, inflationIndex, periodSpendBy, savingsByStore, topSavedProducts, visibleLedger } from "@/lib/ekonomka/analytics";
+import { budgetSnapshot, categoryNet, categoryReceiptRows, inflationIndex, periodSpendBy, savingsByStore, topSavedProducts, visibleLedger } from "@/lib/ekonomka/analytics";
 import { useCart } from "@/lib/ekonomka/context";
 import { formatMoney } from "@/lib/ekonomka/money";
 import { removeLedgerEntry, setHouseholdView, toggleLedgerHidden } from "@/lib/ekonomka/mutate";
 import { useT } from "@/lib/ekonomka/i18n";
-import { HIDEABLE_SPEND, SPEND_IDS, type SpendId } from "@/lib/ekonomka/types";
+import { catalogCategory, categoryIconName, categoryName, usedCategoryIds } from "@/lib/ekonomka/categories";
+import { HIDEABLE_SPEND } from "@/lib/ekonomka/types";
 import { fromCents, toCents } from "@/lib/ekonomka/ids";
 import { canUse, isProActive } from "@/lib/ekonomka/upgrade";
 import { PeriodPanel } from "./calendar";
 import { useSheet } from "./sheet-context";
+import { CategoryMark } from "./category-mark";
 import { PageHeader, chipOff, chipOn } from "./ui";
 
 const COLORS = ["var(--color-chart-1)", "var(--color-chart-2)", "var(--color-chart-3)", "var(--color-chart-4)", "var(--color-chart-5)"];
@@ -40,13 +42,7 @@ export function InsightsView() {
   const now = useMemo(() => Date.now(), [state]);
   const snap = budgetSnapshot(state, now);
   const categories = periodSpendBy(state, now, "category").map((row) => {
-    const quickKey = `quick.cat.${row.id}`;
-    const catKey = `cat.${row.id}`;
-    const spendKey = `spend.${row.id}`;
-    const quick = t(quickKey);
-    const cat = t(catKey);
-    const spend = t(spendKey);
-    const name = quick !== quickKey ? quick : cat !== catKey ? cat : spend !== spendKey ? spend : t("common.other");
+    const name = categoryName(state, catalogCategory(row.id), t);
     return { id: row.id, name, value: row.value, count: row.count };
   });
   const stores = periodSpendBy(state, now, "store");
@@ -56,11 +52,11 @@ export function InsightsView() {
   const inflation = isProActive(state.settings) ? inflationIndex(state, now) : null;
   const household = state.settings.householdView;
   const [asMember, setAsMember] = useState(false);
-  const [openSpend, setOpenSpend] = useState<SpendId | null>(null);
+  const [openSpend, setOpenSpend] = useState<string | null>(null);
   const [showAllCats, setShowAllCats] = useState(false);
   const [tab, setTab] = useState<AnalyticsTab>("category");
   const conceal = household && asMember;
-  const visibleSpend = SPEND_IDS.filter((id) => state.settings.spendVisible[id] !== false);
+  const visibleSpend = usedCategoryIds(state).filter((id) => state.settings.spendVisible[id] !== false);
   const visibleSpendCents = visibleSpend.reduce((sum, id) => sum + toCents(categoryNet(state, id, now, conceal)), 0);
   const activeSpend = visibleSpend.filter((id) => toCents(categoryNet(state, id, now, conceal)) !== 0);
   const listedSpend = !showAllCats && activeSpend.length ? activeSpend : visibleSpend;
@@ -249,34 +245,30 @@ export function InsightsView() {
         {openSpend && visibleSpend.includes(openSpend) ? (
           <div className="mt-3 grid gap-2">
             <button type="button" className="tap w-fit" onClick={() => setOpenSpend(null)}>{t("ins.backOverview")}</button>
-            <h3 className="font-display text-2xl">{t(`spend.${openSpend}`)}</h3>
+            <h3 className="flex items-center gap-2 font-display text-2xl"><CategoryMark name={categoryIconName(openSpend, state.settings.customCategories)} className="size-6" />{categoryName(state, openSpend, t)}</h3>
             <p className="font-bold">{t("ins.categoryFact")} · {formatMoney(categoryNet(state, openSpend, now, conceal), state.settings.currency)}</p>
             <p className="font-bold">{t("ins.nowFact")} · {formatMoney(categoryNet(state, openSpend, now, conceal), state.settings.currency)}</p>
             <ul className="grid gap-1">
-              {openSpend === "groceries"
-                ? state.receipts.filter((receipt) => {
-                    const at = new Date(receipt.purchasedAt).getTime();
-                    return at >= snap.start.getTime() && at <= snap.end.getTime();
-                  }).flatMap((receipt) => receipt.items.map((item) => {
-                    const product = state.products.find((entry) => entry.id === item.productId);
-                    const name = product ? listName(state.products, product.id, t) : item.productId;
-                    const shop = state.stores.find((store) => store.id === receipt.storeId)?.name;
-                    return (
-                      <li key={item.id} className="min-w-0 text-sm font-bold">
-                        <span className="break-words">{name}</span>
-                        {shop ? <span className="mt-0.5 block break-words font-semibold text-muted">{shop}</span> : null}
-                        <span className="tabular-nums">{formatMoney(item.paidUnit * item.quantity, receipt.currency)}</span>
-                      </li>
-                    );
-                  }))
-                : null}
+              {categoryReceiptRows(state, openSpend, now).map(({ receipt, item, cents }) => {
+                const product = state.products.find((entry) => entry.id === item.productId);
+                const name = product ? listName(state.products, product.id, t) : item.productId;
+                const shop = state.stores.find((store) => store.id === receipt.storeId)?.name;
+                return (
+                  <li key={item.id} className="min-w-0 text-sm font-bold">
+                    <span className="break-words">{name}</span>
+                    {shop ? <span className="mt-0.5 block break-words font-semibold text-muted">{shop}</span> : null}
+                    <span className="tabular-nums">{formatMoney(fromCents(cents), receipt.currency)}</span>
+                    {item.party ? <span className="mt-0.5 block text-muted">{t(`list.party.${item.party}`)}</span> : null}
+                  </li>
+                );
+              })}
               {visibleLedger(state, openSpend, conceal).map((entry) => (
                 <li key={entry.id} className="flex flex-wrap items-center gap-2 text-sm">
                   <span className="flex-1">
                     {entry.note || (entry.entryType === "REFUND" ? t("money.refund") : t("money.expense"))} · {formatMoney(entry.netAmount, state.settings.currency)}
                     {entry.hiddenFromHousehold ? ` · ${t("money.hidden")}` : ""}
                   </span>
-                  {household && !asMember && HIDEABLE_SPEND.includes(openSpend) ? (
+                  {household && !asMember && (HIDEABLE_SPEND as readonly string[]).includes(openSpend) ? (
                     <button type="button" className="tap" onClick={() => update((current) => toggleLedgerHidden(current, entry.id))}>
                       {entry.hiddenFromHousehold ? t("money.unhide") : t("money.hide")}
                     </button>
@@ -287,10 +279,7 @@ export function InsightsView() {
                 </li>
               ))}
             </ul>
-            {visibleLedger(state, openSpend, conceal).length || (openSpend === "groceries" && state.receipts.some((receipt) => {
-              const at = new Date(receipt.purchasedAt).getTime();
-              return at >= snap.start.getTime() && at <= snap.end.getTime();
-            })) ? null : <p className="text-sm text-muted">{t("ins.noEntries")}</p>}
+            {visibleLedger(state, openSpend, conceal).length || categoryReceiptRows(state, openSpend, now).length ? null : <p className="text-sm text-muted">{t("ins.noEntries")}</p>}
           </div>
         ) : (
         <>
@@ -298,7 +287,7 @@ export function InsightsView() {
           {listedSpend.map((id) => (
             <li key={id}>
               <button type="button" className="flex min-h-12 w-full items-center justify-between gap-2 rounded-full border border-primary bg-primary-soft px-4 text-left font-bold text-ink" onClick={() => setOpenSpend(id)}>
-                <span className="min-w-0">{t(`spend.${id}`)}</span>
+                <span className="flex min-w-0 items-center gap-2"><CategoryMark name={categoryIconName(id, state.settings.customCategories)} /><span className="min-w-0 break-words">{categoryName(state, id, t)}</span></span>
                 <span className="shrink-0 tabular-nums">{formatMoney(categoryNet(state, id, now, conceal), state.settings.currency)}</span>
               </button>
             </li>

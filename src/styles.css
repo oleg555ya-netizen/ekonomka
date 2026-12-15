@@ -56,6 +56,20 @@
     cursor: pointer;
     touch-action: manipulation;
   }
+  button,
+  [role="button"] {
+    text-align: center;
+  }
+  button.h-10,
+  button.h-11,
+  button.h-12,
+  a.h-10,
+  a.h-11,
+  a.h-12 {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
   main {
     min-width: 0;
     max-width: 100%;
@@ -129,6 +143,97 @@
   select.h-9 {
     height: auto;
     min-height: 2.75rem;
+  }
+  .radius-map {
+    isolation: isolate;
+  }
+  .radius-map .leaflet-container {
+    z-index: 0;
+    height: 100%;
+    width: 100%;
+    background: var(--color-primary-soft);
+    font-family: inherit;
+  }
+  .radius-map .leaflet-bottom.leaflet-right {
+    max-width: calc(100% - 0.5rem);
+  }
+  .radius-map .leaflet-control-attribution {
+    max-width: 100%;
+    margin: 0 4px 4px 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 0.65rem;
+    line-height: 1.2;
+    background: color-mix(in srgb, var(--color-card) 92%, transparent);
+    color: var(--color-muted);
+  }
+  .radius-map .leaflet-control-zoom {
+    margin-top: 8px;
+    margin-left: 8px;
+  }
+  .radius-map .leaflet-bar a {
+    color: var(--color-ink);
+    background: var(--color-card);
+    border-bottom-color: var(--color-line);
+  }
+  .radius-map .leaflet-tooltip.store-pin {
+    max-width: 9.5rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    border: 0;
+    border-radius: 999px;
+    background: var(--color-card);
+    color: var(--color-ink);
+    box-shadow: var(--shadow-card);
+    font-weight: 700;
+    padding: 0.15rem 0.55rem;
+  }
+  .radius-map .leaflet-tooltip.store-pin.store-pin-on {
+    background: var(--color-ink);
+    color: var(--color-paper);
+  }
+  .radius-map .leaflet-tooltip.store-pin::before {
+    display: none;
+  }
+}
+
+.radius-map .radar-radius {
+  pointer-events: none;
+}
+.radar-scan {
+  z-index: 400;
+}
+.radar-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  fill: none;
+  stroke: var(--color-primary);
+  stroke-width: 2;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .radar-pulse {
+    animation: radar-pulse 2.6s ease-out 1;
+  }
+}
+@keyframes radar-pulse {
+  0% {
+    transform: scale(0.22);
+    opacity: 0.4;
+  }
+  42% {
+    transform: scale(1);
+    opacity: 0;
+  }
+  52% {
+    transform: scale(0.22);
+    opacity: 0.32;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0;
   }
 }
 

@@ -1,4 +1,5 @@
-import { CATEGORY_SEEDS, FREE_BANK_LIMIT, FREE_LOYALTY_LIMIT, REGIONS, citiesFor, cityLabel, locateStores, placeFor, regionById, storesFor } from "./catalog";
+import { catalogCategory } from "./categories";
+import { CATEGORY_SEEDS, FREE_BANK_LIMIT, FREE_LOYALTY_LIMIT, REGIONS, alignedPlace, citiesFor, locateStores, placeFor, regionById, storesFor } from "./catalog";
 import { clamp, fromCents, lineCents, normalizeName, round2, uid } from "./ids";
 import { getLanguage, translate } from "./i18n";
 import { dayKey, periodContaining, rateBetween, type BudgetSpan } from "./money";
@@ -195,7 +196,7 @@ export function addLedgerEntry(
     entryType: LedgerEntry["entryType"];
     netAmount: number;
     taxReservedAmount?: number;
-    categoryId?: SpendId | null;
+    categoryId?: SpendId | string | null;
     subcategoryId?: string | null;
     note?: string;
     allocations?: LedgerEntry["allocations"];
@@ -224,7 +225,7 @@ export function toggleLedgerHidden(state: AppState, id: string): AppState {
   return {
     ...state,
     ledger: (state.ledger ?? []).map((entry) => {
-      if (entry.id !== id || !entry.categoryId || !HIDEABLE_SPEND.includes(entry.categoryId)) return entry;
+      if (entry.id !== id || !entry.categoryId || !(HIDEABLE_SPEND as readonly string[]).includes(entry.categoryId)) return entry;
       return { ...entry, hiddenFromHousehold: !entry.hiddenFromHousehold };
     }),
   };
@@ -240,6 +241,20 @@ export function toggleSpendVisible(state: AppState, id: SpendId): AppState {
     settings: {
       ...state.settings,
       spendVisible: { ...state.settings.spendVisible, [id]: !state.settings.spendVisible[id] },
+    },
+  };
+}
+
+export function addCustomCategory(state: AppState, input: { id: string; name: string; icon: string; tone: AppState["settings"]["customCategories"][number]["tone"] }): AppState {
+  const name = input.name.trim().slice(0, 40);
+  if (!name) return state;
+  const current = state.settings.customCategories ?? [];
+  if (current.some((item) => item.id === input.id)) return state;
+  return {
+    ...state,
+    settings: {
+      ...state.settings,
+      customCategories: [...current, { id: input.id, name, icon: input.icon, tone: input.tone }].slice(0, 24),
     },
   };
 }
@@ -282,23 +297,27 @@ export function restoreSavedPlace(state: AppState): AppState {
   const fix = state.settings.lastFix;
   const country = state.settings.country;
   if (fix && fix.country === country && Number.isFinite(fix.lat) && Number.isFinite(fix.lng) && fix.source !== "region") {
-    const placeName = cityLabel(country, fix.lat, fix.lng, fix.placeName || state.settings.placeName);
+    const aligned = alignedPlace(country, fix.placeName || state.settings.placeName, { lat: fix.lat, lng: fix.lng });
+    const source = aligned.snapped ? "manual" : fix.source;
     if (
-      state.settings.anchor?.lat === fix.lat &&
-      state.settings.anchor?.lng === fix.lng &&
-      state.settings.placeName === placeName
+      state.settings.anchor?.lat === aligned.lat &&
+      state.settings.anchor?.lng === aligned.lng &&
+      state.settings.placeName === aligned.city &&
+      fix.placeName === aligned.city &&
+      fix.source === source &&
+      fix.lat === aligned.lat &&
+      fix.lng === aligned.lng
     ) {
       return state;
     }
-    return {
-      ...state,
-      settings: {
-        ...state.settings,
-        anchor: { lat: fix.lat, lng: fix.lng },
-        placeName,
-        lastFix: { ...fix, placeName },
-      },
-    };
+    return rememberPlace(state, {
+      lat: aligned.lat,
+      lng: aligned.lng,
+      accuracy: fix.accuracy,
+      source,
+      country,
+      placeName: aligned.city || fix.placeName,
+    });
   }
   const named = citiesFor(country).find((city) => city.city === state.settings.placeName);
   if (named && named.city !== placeFor(country).city) {
@@ -334,16 +353,15 @@ export function setAnchor(state: AppState, anchor: { lat: number; lng: number } 
   if (!anchor) {
     const fix = state.settings.lastFix;
     if (fix && fix.source !== "region" && fix.country === state.settings.country && Number.isFinite(fix.lat) && Number.isFinite(fix.lng)) {
-      const kept = cityLabel(state.settings.country, fix.lat, fix.lng, fix.placeName || placeName || state.settings.placeName);
-      return {
-        ...state,
-        settings: {
-          ...state.settings,
-          anchor: { lat: fix.lat, lng: fix.lng },
-          placeName: kept,
-          lastFix: { ...fix, placeName: kept },
-        },
-      };
+      const aligned = alignedPlace(state.settings.country, fix.placeName || placeName || state.settings.placeName, { lat: fix.lat, lng: fix.lng });
+      return rememberPlace(state, {
+        lat: aligned.lat,
+        lng: aligned.lng,
+        accuracy: fix.accuracy,
+        source: aligned.snapped ? "manual" : fix.source,
+        country: state.settings.country,
+        placeName: aligned.city || fix.placeName,
+      });
     }
     const named = citiesFor(state.settings.country).find((city) => city.city === (placeName || state.settings.placeName));
     const place = named ?? placeFor(state.settings.country);
@@ -466,7 +484,7 @@ export function setConsents(state: AppState, choice: ConsentChoice, at = new Dat
       privacyConsentVersion: PRIVACY_VERSION,
       privacyConsentTimestamp: state.settings.privacyConsentTimestamp || at,
       consentGeo: choice.geo,
-      consentGeoAt: choice.geo ? state.settings.consentGeoAt || at : null,
+      consentGeoAt: at,
       consentCookies: choice.cookies,
       consentCookiesAt: choice.cookies ? state.settings.consentCookiesAt || at : null,
       consentData: choice.data,
@@ -528,13 +546,18 @@ export function addToList(
     priceUnset?: boolean;
     unit?: Unit;
     categoryId?: string;
+    categoryLabel?: string;
     catalogId?: string;
+    party?: ListItem["party"];
+    stop?: ListItem["stop"];
   },
 ): AppState {
   const quantity = Math.max(0.01, input.quantity);
   const named = !input.catalogId && !input.productId && input.customName ? matchQuickName(input.customName) : undefined;
   const catalogId = input.catalogId ?? named?.id;
-  const categoryId = input.categoryId ?? named?.categoryId ?? (input.customName ? guessGroup(input.customName) : undefined);
+  const categoryId = input.categoryId === "return" || input.categoryId === "deposit"
+    ? input.categoryId
+    : catalogCategory(input.categoryId ?? named?.categoryId ?? (input.customName ? guessGroup(input.customName) : undefined));
   const unit = input.unit ?? named?.unit;
   const customKey = input.customName?.trim().toLowerCase();
   const byCatalog = catalogId ? state.list.find((item) => item.catalogId === catalogId) : undefined;
@@ -555,7 +578,10 @@ export function addToList(
               targetStoreId: input.storeId ?? item.targetStoreId,
               unit: unit ?? item.unit,
               categoryId: categoryId ?? item.categoryId,
+              categoryLabel: input.categoryLabel ?? item.categoryLabel,
               catalogId: catalogId ?? item.catalogId,
+              party: input.party ?? item.party,
+              stop: input.stop ?? item.stop,
               inCart: true,
             }
           : item,
@@ -573,7 +599,10 @@ export function addToList(
     targetStoreId: input.storeId,
     unit,
     categoryId,
+    categoryLabel: input.categoryLabel,
     catalogId,
+    party: input.party,
+    stop: input.stop,
     inCart: true,
     checked: false,
     reason: input.reason,
@@ -697,6 +726,7 @@ export type PurchaseLine = {
   barcode?: string;
   productId?: string;
   catalogId?: string;
+  party?: ListItem["party"];
 };
 
 export function commitPurchase(
@@ -728,6 +758,7 @@ export function commitPurchase(
       paidUnit: line.paidUnit,
       saved: line.promo ? lineSaved(line.paidUnit, line.regularUnit ?? line.paidUnit, line.quantity) : saved,
       promo: line.promo || saved > 0,
+      party: line.party,
     });
     next = {
       ...created.state,
@@ -766,8 +797,25 @@ export function checkout(
 ): AppState {
   const chosen = state.list.filter((item) => item.checked);
   if (!chosen.length) return state;
+  const returns = chosen.filter((item) => item.categoryId === "return" || item.categoryId === "deposit");
+  const goods = chosen.filter((item) => item.categoryId !== "return" && item.categoryId !== "deposit");
+  let credited = state;
+  for (const item of returns) {
+    const amount = item.priceUnset || !Number.isFinite(item.paidUnit) ? 0 : fromCents(lineCents(item.paidUnit, item.quantity));
+    if (amount <= 0) continue;
+    credited = addLedgerEntry(credited, {
+      entryType: "REFUND",
+      netAmount: amount,
+      categoryId: item.categoryId === "deposit" ? "groceries" : "personal",
+      note: item.customName?.trim() || item.categoryId,
+    });
+  }
+  if (!goods.length) {
+    const checkedIds = new Set(chosen.map((item) => item.id));
+    return { ...credited, list: credited.list.filter((item) => !checkedIds.has(item.id)) };
+  }
   const groups = new Map<string, PurchaseLine[]>();
-  for (const item of chosen) {
+  for (const item of goods) {
     const quick = item.catalogId ? quickItem(item.catalogId) : undefined;
     const productId = item.productId ?? quick?.productId;
     const product = productId ? state.products.find((entry) => entry.id === productId) : undefined;
@@ -786,14 +834,15 @@ export function checkout(
       barcode: product?.barcode,
       productId,
       catalogId: item.catalogId,
+      party: item.party,
     };
     const shop = item.targetStoreId || input.storeId;
     groups.set(shop, [...(groups.get(shop) ?? []), line]);
   }
-  const subtotal = fromCents(chosen.reduce((sum, item) => sum + (item.priceUnset || !Number.isFinite(item.paidUnit) ? 0 : lineCents(item.paidUnit, item.quantity)), 0));
+  const subtotal = fromCents(goods.reduce((sum, item) => sum + (item.priceUnset || !Number.isFinite(item.paidUnit) ? 0 : lineCents(item.paidUnit, item.quantity)), 0));
   const taxAmount = round2(subtotal * Math.max(0, input.taxRate));
   const purchasedAt = new Date().toISOString();
-  let next = state;
+  let next = credited;
   let taxLeft = taxAmount;
   const entries = [...groups.entries()];
   entries.forEach(([storeId, lines], index) => {

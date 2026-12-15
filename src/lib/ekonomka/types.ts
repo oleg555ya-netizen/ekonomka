@@ -32,12 +32,41 @@ export type StoreCategory = "grocery" | "drugstore" | "home" | "online" | "baker
 export type BarcodeFormat = "EAN13" | "EAN8" | "CODE128" | "CODE39" | "QR" | "AZTEC" | "PDF417";
 export type PayNetwork = "VISA" | "MASTERCARD" | "AMEX" | "INTERAC" | "OTHER";
 export type ListReason = "manual" | "prediction" | "discount";
+export type ListParty = "home" | "wife" | "mom";
+export type ListStop = "shop" | "fuel" | "barber" | "cafe" | "other";
 export type StockStatus = "in_stock" | "running_low" | "empty" | "insufficient" | "untracked";
 export type DistanceUnit = "auto" | "km" | "m" | "mi" | "yd";
-export type SpendId = "groceries" | "utilities" | "transport" | "subscriptions" | "beauty" | "pets" | "health" | "clothing" | "personal" | "gifts";
+export type SpendId =
+  | "groceries"
+  | "household"
+  | "pets"
+  | "beauty"
+  | "health"
+  | "transport"
+  | "utilities"
+  | "subscriptions"
+  | "clothing"
+  | "personal"
+  | "sport"
+  | "kids"
+  | "electronics"
+  | "dining"
+  | "coffee"
+  | "leisure"
+  | "gifts"
+  | "travel"
+  | "garden"
+  | "repair"
+  | "finance"
+  | "debt"
+  | "savings"
+  | "support"
+  | "work";
 export type LedgerType = "INCOME" | "REFUND" | "EXPENSE";
 
-export const SPEND_IDS: SpendId[] = ["groceries", "utilities", "transport", "subscriptions", "beauty", "pets", "health", "clothing", "personal", "gifts"];
+export const CORE_SPEND: SpendId[] = ["groceries", "household", "pets", "beauty", "health", "transport", "utilities", "subscriptions", "clothing", "personal"];
+export const MORE_SPEND: SpendId[] = ["sport", "kids", "electronics", "dining", "coffee", "leisure", "gifts", "travel", "garden", "repair", "finance", "debt", "savings", "support", "work"];
+export const SPEND_IDS: SpendId[] = [...CORE_SPEND, ...MORE_SPEND];
 
 export const HIDEABLE_SPEND: SpendId[] = ["personal", "gifts"];
 
@@ -69,7 +98,7 @@ export type LedgerEntry = {
   entryType: LedgerType;
   netAmount: number;
   taxReservedAmount: number;
-  categoryId: SpendId | null;
+  categoryId: string | null;
   subcategoryId: string | null;
   note: string;
   createdAt: string;
@@ -89,6 +118,13 @@ export type LastFix = {
   country: string;
   placeName?: string;
   at: string;
+};
+
+export type CustomCategory = {
+  id: string;
+  name: string;
+  icon: string;
+  tone: Tone;
 };
 
 export type Settings = {
@@ -118,7 +154,8 @@ export type Settings = {
   distanceUnit: DistanceUnit;
   closedNetSavingsAmount: number;
   lastSettledPeriodStart: string;
-  spendVisible: Record<SpendId, boolean>;
+  spendVisible: Record<string, boolean>;
+  customCategories: CustomCategory[];
   householdView: boolean;
   anchor: LatLng | null;
   lastFix: LastFix | null;
@@ -192,6 +229,7 @@ export type ReceiptItem = {
   paidUnit: number;
   saved: number;
   promo: boolean;
+  party?: ListParty;
 };
 
 export type Receipt = {
@@ -216,11 +254,15 @@ export type ListItem = {
   regularUnit: number | null;
   targetStoreId?: string;
   categoryId?: string;
+  /** Name of a custom category, so another family device can show it. */
+  categoryLabel?: string;
   unit?: Unit;
   catalogId?: string;
   inCart: boolean;
   checked: boolean;
   reason: ListReason;
+  party?: ListParty;
+  stop?: ListStop;
 };
 
 export type LoyaltyCard = {

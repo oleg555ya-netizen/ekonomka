@@ -14,10 +14,11 @@ import { Onboarding } from "./onboarding";
 import { SheetProvider, useSheet } from "./sheet-context";
 import { SectionBoundary } from "./section-boundary";
 import { Sheets } from "./sheets";
+import { BrandMark } from "./brand-mark";
 
 const LEFT = [
   { to: "/", label: "nav.home", icon: House, match: (path: string) => path === "/" },
-  { to: "/list", label: "nav.cart", icon: ShoppingCart, match: (path: string) => path.startsWith("/list") || path.startsWith("/deals") },
+  { to: "/list", label: "nav.cart", icon: ShoppingCart, match: (path: string) => path.startsWith("/list") },
 ] as const;
 const RIGHT = [
   { to: "/pantry", label: "nav.wallet", icon: Wallet, match: (path: string) => path.startsWith("/pantry") },
@@ -119,7 +120,7 @@ function BootSkeleton() {
   return (
     <div className="px-4 pt-4">
       <img src="/brand/ekonomka-hero.jpg" alt="Ekonomka" className="h-48 w-full rounded-card bg-card object-contain" />
-      <p className="mt-4 text-sm font-bold tracking-wide text-primary uppercase">Ekonomka</p>
+      <BrandMark className="mt-4" />
       <h1 className="font-display text-4xl">{t("brand.title")}</h1>
       <div className="mt-4 h-28 animate-pulse rounded-card bg-line" />
     </div>

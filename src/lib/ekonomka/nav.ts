@@ -47,9 +47,9 @@ export function setDealsView(view: DealsView) {
   dealListeners.forEach((listener) => listener());
 }
 
-export function armRadar() {
+export function armRadar(preferList = false) {
   radarArm = true;
-  dealsView = "map";
+  dealsView = preferList ? "list" : "map";
   dealListeners.forEach((listener) => listener());
 }
 

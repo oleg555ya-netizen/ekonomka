@@ -8,6 +8,7 @@ import { activeLocale, useT } from "@/lib/ekonomka/i18n";
 import { listenOnce } from "@/lib/ekonomka/voice";
 import { formatMoney, toBase } from "@/lib/ekonomka/money";
 import { SHOP_UNITS, type CurrencyCode, type StockStatus, type Tone, type Unit } from "@/lib/ekonomka/types";
+import { BrandMark } from "./brand-mark";
 
 const ICONS = { milk: Milk, apple: Apple, wheat: Wheat, croissant: Croissant, beef: Beef, sparkles: Sparkles, heart: Heart, paw: PawPrint, cup: CupSoda, snow: Snowflake, cookie: Cookie };
 
@@ -81,10 +82,12 @@ export function BackButton({ fallback, label, className, onIntent }: { fallback:
 }
 
 export function PageHeader({ kicker, title, action, className }: { kicker?: string; title: string; action?: ReactNode; className?: string }) {
+  const extra = kicker && kicker.trim().toLowerCase() !== "ekonomka" ? kicker : null;
   return (
-    <div className={cn("flex min-w-0 items-end justify-between gap-3", className)}>
+    <div className={cn("flex min-w-0 items-center justify-between gap-3", className)}>
       <div className="min-w-0">
-        {kicker ? <p className="text-sm font-bold tracking-wide text-muted uppercase">{kicker}</p> : null}
+        <BrandMark />
+        {extra ? <p className="text-sm font-bold tracking-wide text-muted uppercase">{extra}</p> : null}
         <h1 className="font-display text-3xl leading-none md:text-4xl">{title}</h1>
       </div>
       {action}

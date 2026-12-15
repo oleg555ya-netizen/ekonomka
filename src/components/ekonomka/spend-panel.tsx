@@ -6,8 +6,11 @@ import { useT } from "@/lib/ekonomka/i18n";
 import { listItemName, productLabel } from "@/lib/ekonomka/analytics";
 import { formatMoney, parseDecimal } from "@/lib/ekonomka/money";
 import { addLedgerEntry, addToList, productByBarcode, toggleChecked } from "@/lib/ekonomka/mutate";
+import { categoryIconName, categoryName } from "@/lib/ekonomka/categories";
 import { SPEND_IDS, type SpendId, type Unit } from "@/lib/ekonomka/types";
 import { useSheet } from "./sheet-context";
+import { BrandMark } from "./brand-mark";
+import { CategoryMark } from "./category-mark";
 import { btnPrimary, fieldClass } from "./ui";
 
 const UNITS: Unit[] = ["pcs", "kg", "g", "l"];
@@ -203,15 +206,16 @@ export function SpendPanel({ categoryId, onBack, onOpenCart }: { categoryId: Spe
 
   return (
     <section className="grid min-w-0 gap-3">
+      <BrandMark />
       <button type="button" className="tap w-fit" onClick={onBack}>
         {t("common.back")}
       </button>
-      <h1 className="font-display text-3xl">{t(`spend.${category}`)}</h1>
+      <h1 className="flex items-center gap-2 font-display text-3xl"><CategoryMark name={categoryIconName(category, state.settings.customCategories)} className="size-7" />{categoryName(state, category, t)}</h1>
       <label className="grid gap-1 text-sm font-bold">
-        {t("money.category")}
+        <span className="inline-flex items-center gap-2"><CategoryMark name={categoryIconName(category, state.settings.customCategories)} />{t("money.category")}</span>
         <select className={fieldClass} value={category} onChange={(event) => setCategory(event.target.value as SpendId)}>
           {SPEND_IDS.map((id) => (
-            <option key={id} value={id}>{t(`spend.${id}`)}</option>
+            <option key={id} value={id}>{categoryName(state, id, t)}</option>
           ))}
         </select>
       </label>
