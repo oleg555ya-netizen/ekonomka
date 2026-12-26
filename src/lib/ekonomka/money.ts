@@ -187,6 +187,91 @@ export function parseDayKey(value: string | null | undefined) {
   return date;
 }
 
+export type DateOrder = "dmy" | "mdy" | "ymd";
+
+/** Manual language and region win over the browser locale. */
+export function dateOrderFor(language: string, region?: string, country?: string): DateOrder {
+  if (language === "en-US" || ((language === "en" || language.startsWith("en-")) && (country === "US" || region === "US"))) return "mdy";
+  if (language === "en-CA" || country === "CA") return "ymd";
+  return "dmy";
+}
+
+export function dateSeparatorFor(language: string) {
+  if (language === "en" || language.startsWith("en-")) return "/";
+  if (language === "nl" || language === "sv" || language === "hu") return "-";
+  return ".";
+}
+
+export function datePatternHint(language: string, region?: string, country?: string) {
+  const order = dateOrderFor(language, region, country);
+  const sep = dateSeparatorFor(language);
+  const tokens =
+    language === "ru"
+      ? { d: "ДД", m: "ММ", y: "ГГГГ" }
+      : language === "uk"
+        ? { d: "ДД", m: "ММ", y: "РРРР" }
+        : language === "de"
+          ? { d: "TT", m: "MM", y: "JJJJ" }
+          : language === "pl"
+            ? { d: "DD", m: "MM", y: "RRRR" }
+            : language === "fr"
+              ? { d: "JJ", m: "MM", y: "AAAA" }
+              : language === "es"
+                ? { d: "DD", m: "MM", y: "AAAA" }
+                : language === "it"
+                  ? { d: "GG", m: "MM", y: "AAAA" }
+                  : language === "cs"
+                    ? { d: "DD", m: "MM", y: "RRRR" }
+                    : language === "nl"
+                      ? { d: "DD", m: "MM", y: "JJJJ" }
+                      : { d: "DD", m: "MM", y: "YYYY" };
+  if (order === "mdy") return `${tokens.m}${sep}${tokens.d}${sep}${tokens.y}`;
+  if (order === "ymd") return `${tokens.y}${sep}${tokens.m}${sep}${tokens.d}`;
+  return `${tokens.d}${sep}${tokens.m}${sep}${tokens.y}`;
+}
+
+export function formatDayKeyLocal(value: string, language: string, region?: string, country?: string) {
+  const date = parseDayKey(value);
+  if (!date) return "";
+  const dd = String(date.getDate()).padStart(2, "0");
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  const yyyy = String(date.getFullYear());
+  const sep = dateSeparatorFor(language);
+  const order = dateOrderFor(language, region, country);
+  if (order === "mdy") return `${mm}${sep}${dd}${sep}${yyyy}`;
+  if (order === "ymd") return `${yyyy}${sep}${mm}${sep}${dd}`;
+  return `${dd}${sep}${mm}${sep}${yyyy}`;
+}
+
+/** Parse a typed local date or ISO day key. Returns YYYY-MM-DD or null. */
+export function parseLocalDayKey(raw: string, language: string, region?: string, country?: string) {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (parseDayKey(trimmed)) return trimmed;
+  const parts = trimmed.split(/[./-]/).map((part) => part.trim()).filter(Boolean);
+  if (parts.length !== 3 || parts.some((part) => !/^\d{1,4}$/.test(part))) return null;
+  const order = dateOrderFor(language, region, country);
+  let year = 0;
+  let month = 0;
+  let day = 0;
+  if (order === "ymd") {
+    year = Number(parts[0]);
+    month = Number(parts[1]);
+    day = Number(parts[2]);
+  } else if (order === "mdy") {
+    month = Number(parts[0]);
+    day = Number(parts[1]);
+    year = Number(parts[2]);
+  } else {
+    day = Number(parts[0]);
+    month = Number(parts[1]);
+    year = Number(parts[2]);
+  }
+  if (year < 100) year += 2000;
+  const key = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  return parseDayKey(key) ? key : null;
+}
+
 export function addMonthsOnStartDay(start: Date, months: number, startDay: number) {
   const target = new Date(start.getFullYear(), start.getMonth() + months, 1);
   const day = Math.min(Math.max(1, Math.round(startDay) || 1), daysInMonth(target.getFullYear(), target.getMonth()));
@@ -200,6 +285,24 @@ export function parseDecimal(raw: string) {
   const value = Number(trimmed);
   if (!Number.isFinite(value) || value < 0) return null;
   return Math.round(value * 100) / 100;
+}
+
+/** Parse a typed amount into whole minor units. Rejects extra fraction digits and NaN. */
+export function parseAmountMinor(raw: string, currency: CurrencyCode) {
+  const trimmed = raw.trim().replace(/\s/g, "").replace(",", ".");
+  if (!trimmed) return null;
+  const digits = minorDigits(currency);
+  const pattern = digits === 0 ? /^\d+$/ : new RegExp(`^\\d+(\\.\\d{1,${digits}})?$`);
+  if (!pattern.test(trimmed)) return null;
+  const [wholeRaw, fracRaw = ""] = trimmed.split(".");
+  const whole = Number(wholeRaw);
+  if (!Number.isSafeInteger(whole) || whole < 0) return null;
+  const scale = 10 ** digits;
+  const frac = digits === 0 ? 0 : Number((fracRaw + "0".repeat(digits)).slice(0, digits) || "0");
+  if (!Number.isSafeInteger(frac) || frac < 0) return null;
+  const minor = whole * scale + frac;
+  if (!Number.isSafeInteger(minor) || minor < 0) return null;
+  return minor;
 }
 
 function onBudgetStartDay(date: Date, startDay: number) {

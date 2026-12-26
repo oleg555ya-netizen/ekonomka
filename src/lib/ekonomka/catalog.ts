@@ -357,10 +357,15 @@ export function alignedPlace(
     const moved = !point || haversineKm(point, known) > CITY_MATCH_KM;
     return { lat: known.lat, lng: known.lng, city: known.city, snapped: moved };
   }
-  if (point) return { lat: point.lat, lng: point.lng, city: cityLabel(country, point.lat, point.lng, named), snapped: false };
   if (named && !isCountryLabel(country, named)) {
+    if (point) {
+      const atPoint = cityLabel(country, point.lat, point.lng, "");
+      const sameName = !atPoint || canonicalCityId(atPoint) === canonicalCityId(named) || atPoint.trim().toLowerCase() === named.toLowerCase();
+      if (sameName) return { lat: point.lat, lng: point.lng, city: named, snapped: false };
+    }
     return { lat: Number.NaN, lng: Number.NaN, city: named, snapped: false };
   }
+  if (point) return { lat: point.lat, lng: point.lng, city: cityLabel(country, point.lat, point.lng, named), snapped: false };
   const place = placeFor(country);
   return { lat: place.lat, lng: place.lng, city: place.city, snapped: false };
 }

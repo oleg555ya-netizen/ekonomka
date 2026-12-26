@@ -1,22 +1,28 @@
 import { useMemo, useState } from "react";
 import { useCart } from "@/lib/ekonomka/context";
 import { setBudgetRange, setBudgetSpan, setRolloverEnabled, setStartDay } from "@/lib/ekonomka/mutate";
-import { dayKey, daysInMonth, formatFullDate, formatMoney, inPeriod, receiptAmountToBase, resolveBudgetWindow, startOfDay } from "@/lib/ekonomka/money";
+import { dayKey, daysInMonth, inPeriod, receiptAmountToBase, resolveBudgetWindow, startOfDay } from "@/lib/ekonomka/money";
 import { receiptPaid, receiptSaved } from "@/lib/ekonomka/analytics";
+import { occurrencesBetween } from "@/lib/ekonomka/recurring";
 import { activeLocale, useT } from "@/lib/ekonomka/i18n";
+import { useSheet } from "./sheet-context";
 import { chipOff, chipOn } from "./ui";
-
-function prettyDay(key: string, region: Parameters<typeof formatFullDate>[1]) {
-  const [year, month, day] = key.split("-").map(Number);
-  return formatFullDate(new Date(year ?? 2026, (month ?? 1) - 1, day ?? 1), region);
-}
 
 function keyOf(date: Date) {
   return dayKey(date);
 }
 
-export function PeriodPanel({ editable = false }: { editable?: boolean }) {
+export function PeriodPanel({
+  editable = false,
+  daySheet = false,
+  onSelected,
+}: {
+  editable?: boolean;
+  daySheet?: boolean;
+  onSelected?: (key: string) => void;
+}) {
   const { state, update } = useCart();
+  const { open } = useSheet();
   const t = useT();
   const now = useMemo(() => new Date(), [state]);
   const [rangeEnd, setRangeEnd] = useState(false);
@@ -55,7 +61,46 @@ export function PeriodPanel({ editable = false }: { editable?: boolean }) {
     cursor.setMonth(cursor.getMonth() + 1);
   }
 
-  const dayReceipts = state.receipts.filter((receipt) => keyOf(startOfDay(new Date(receipt.purchasedAt))) === selected);
+  const viewStart = months[0] ? new Date(months[0].year, months[0].month, 1) : period.start;
+  const lastMonth = months[months.length - 1];
+  const viewEnd = lastMonth ? new Date(lastMonth.year, lastMonth.month, daysInMonth(lastMonth.year, lastMonth.month)) : period.end;
+
+  const bills = useMemo(() => occurrencesBetween(state, viewStart, viewEnd), [state, viewStart, viewEnd]);
+  const billMarks = useMemo(() => {
+    const map = new Map<string, { due: number; check: boolean }>();
+    for (const row of bills) {
+      const prev = map.get(row.dueKey) ?? { due: 0, check: false };
+      prev.due += 1;
+      if (row.checkBeforeCharge && !row.paid) prev.check = true;
+      map.set(row.dueKey, prev);
+    }
+    return map;
+  }, [bills]);
+  const spendMarks = useMemo(() => {
+    const map = new Map<string, { plan: number; paid: number }>();
+    for (const row of state.plannedSpends ?? []) {
+      const prev = map.get(row.dateKey) ?? { plan: 0, paid: 0 };
+      if (row.status === "paid") prev.paid += 1;
+      else prev.plan += 1;
+      map.set(row.dateKey, prev);
+    }
+    return map;
+  }, [state.plannedSpends]);
+
+  function pick(key: string) {
+    setSelected(key);
+    onSelected?.(key);
+    if (state.settings.budgetSpan === "custom") {
+      if (!rangeEnd || !state.settings.budgetAnchor) {
+        update((current) => setBudgetRange(current, key, key));
+        setRangeEnd(true);
+      } else {
+        update((current) => setBudgetRange(current, current.settings.budgetAnchor || key, key));
+        setRangeEnd(false);
+      }
+    }
+    if (daySheet) open({ id: "day", date: key });
+  }
 
   return (
     <div className="grid min-w-0 gap-4">
@@ -103,35 +148,12 @@ export function PeriodPanel({ editable = false }: { editable?: boolean }) {
           labels={labels}
           period={period}
           marks={marks}
+          billMarks={billMarks}
+          spendMarks={spendMarks}
           selected={selected}
-          onPick={(key) => {
-            setSelected(key);
-            if (state.settings.budgetSpan !== "custom") return;
-            if (!rangeEnd || !state.settings.budgetAnchor) {
-              update((current) => setBudgetRange(current, key, key));
-              setRangeEnd(true);
-              return;
-            }
-            update((current) => setBudgetRange(current, current.settings.budgetAnchor || key, key));
-            setRangeEnd(false);
-          }}
+          onPick={pick}
         />
       ))}
-      <div className="rounded-card bg-card p-3 shadow-card">
-        <p className="text-sm font-bold">{prettyDay(selected, state.settings.region)}</p>
-        {dayReceipts.length === 0 ? <p className="mt-1 text-sm text-muted">{t("cal.noPurchases")}</p> : null}
-        <ul className="mt-2 grid gap-2">
-          {dayReceipts.map((receipt) => {
-            const store = state.stores.find((item) => item.id === receipt.storeId);
-            return (
-              <li key={receipt.id} className="flex items-center justify-between text-sm">
-                <span>{store?.name ?? t("common.shop")}</span>
-                <span className="font-bold">{formatMoney(receiptAmountToBase(receiptPaid(receipt), receipt, state.settings.currency), state.settings.currency)}</span>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
       {editable ? (
         <div className="grid gap-3">
           <p className="text-sm font-bold">{t("cal.periodStarts")}</p>
@@ -169,6 +191,8 @@ function Month({
   labels,
   period,
   marks,
+  billMarks,
+  spendMarks,
   selected,
   onPick,
 }: {
@@ -178,6 +202,8 @@ function Month({
   labels: string[];
   period: { start: Date; end: Date };
   marks: Map<string, { spent: number; saved: number }>;
+  billMarks: Map<string, { due: number; check: boolean }>;
+  spendMarks: Map<string, { plan: number; paid: number }>;
   selected: string;
   onPick: (key: string) => void;
 }) {
@@ -201,6 +227,8 @@ function Month({
           const key = keyOf(date);
           const inside = date >= period.start && date <= period.end;
           const mark = marks.get(key);
+          const bill = billMarks.get(key);
+          const spend = spendMarks.get(key);
           const edge = key === keyOf(period.start) || key === keyOf(period.end);
           return (
             <button
@@ -212,7 +240,11 @@ function Month({
               } ${edge && selected !== key ? "ring-1 ring-primary" : ""}`}
             >
               {day}
-              {mark ? <span className={`mt-0.5 size-1.5 rounded-full ${mark.saved > 0 ? "bg-accent" : "bg-primary"}`} /> : null}
+              <span className="mt-0.5 flex h-1.5 items-center justify-center gap-0.5">
+                {mark || spend?.paid ? <span className={`size-1.5 rounded-full ${mark && mark.saved > 0 ? "bg-accent" : "bg-primary"}`} /> : null}
+                {bill?.due ? <span className={`size-1.5 rounded-[2px] ${selected === key ? "bg-accent-soft" : bill.check ? "bg-accent" : "bg-ink"}`} /> : null}
+                {spend?.plan ? <span className={`size-1.5 rounded-[2px] ${selected === key ? "bg-accent-soft" : "bg-primary"}`} /> : null}
+              </span>
             </button>
           );
         })}

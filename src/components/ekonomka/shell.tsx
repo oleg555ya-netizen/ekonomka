@@ -1,4 +1,4 @@
-import { useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { authEnabled } from "@/lib/auth/flag";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
@@ -8,13 +8,14 @@ import { ChartColumn, House, Plus, ShoppingCart, Wallet } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { setCartPane } from "@/lib/ekonomka/nav";
 import { useCartShell } from "@/lib/ekonomka/context";
-import { useT } from "@/lib/ekonomka/i18n";
+import { countForm, getLanguage, useT } from "@/lib/ekonomka/i18n";
 import { ConsentPrompt } from "./consent-prompt";
 import { Onboarding } from "./onboarding";
 import { SheetProvider, useSheet } from "./sheet-context";
 import { SectionBoundary } from "./section-boundary";
 import { Sheets } from "./sheets";
 import { BrandMark } from "./brand-mark";
+import { reminderOccurrences } from "@/lib/ekonomka/recurring";
 
 const LEFT = [
   { to: "/", label: "nav.home", icon: House, match: (path: string) => path === "/" },
@@ -47,11 +48,19 @@ function Frame({ children }: { children: ReactNode }) {
   const signedIn = Boolean(user && !user.isDevFallback);
   const showEntry = authEnabled && !login && !signedIn && !guest;
   const onboarding = Boolean(ready && state && !state.settings.onboarded && !login && !showEntry);
+  const billReminders = ready && state && state.settings.notify ? reminderOccurrences(state, new Date()).length : 0;
+  useEffect(() => {
+    if (!client || typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+    void navigator.serviceWorker.register("/ekonomka-sw.js", { updateViaCache: "none" }).then((registration) => registration.update());
+  }, [client]);
 
   return (
     <div className="flex h-[100dvh] max-h-[100dvh] w-full max-w-full justify-center overflow-hidden bg-stage pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
       <div className="relative mx-auto flex h-full min-h-0 w-full max-w-full flex-col overflow-hidden bg-paper pt-[env(safe-area-inset-top)] md:max-w-5xl lg:max-w-6xl">
         <div className="scroll-pane min-h-0 flex-1 touch-pan-y">
+          {billReminders > 0 && !login && !onboarding && !showEntry ? (
+            <p className="mx-4 mt-2 rounded-full bg-accent-soft px-3 py-2 text-center text-sm font-bold text-ink">{t(`bill.remindCount.${countForm(billReminders, getLanguage())}`, { count: billReminders })}</p>
+          ) : null}
           <SectionBoundary>
             {login ? children : showEntry ? <LoginScreen /> : !client || !ready || !state ? <BootSkeleton /> : onboarding ? <Onboarding /> : children}
             {ready && state && !login && !showEntry ? <ConsentPrompt /> : null}

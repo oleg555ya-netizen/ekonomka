@@ -1,5 +1,5 @@
-import { activeDeals, mapCenter, storesOnMap } from "./analytics";
-import { normalizeName } from "./ids";
+import { activeDeals, mapCenter, storeMineRadar, storesOnMap } from "./analytics";
+import { chainKey } from "./catalog";
 import { fromMinor, haversineKm, toMinor } from "./money";
 import { radiusMetersOf } from "./upgrade";
 import { forecastFor, purchasesOf } from "./predict";
@@ -131,21 +131,90 @@ export function placeDealStore(state: AppState, storeId: string) {
   return sibling ? { store: sibling, fallback: true } : null;
 }
 
-/** Planned-cart match for a radar card. Empty or store-only keys never hide a deal. */
-export function dealInCart(state: AppState, productId: string) {
+function storeRoot(id: string) {
+  return id.split("~")[0] ?? id;
+}
+
+function sameDealStore(state: AppState, dealStoreId: string, dealStoreName: string, itemStoreId: string) {
+  if (!itemStoreId) return !dealStoreId && !dealStoreName;
+  if (!dealStoreId && !dealStoreName) return true;
+  if (dealStoreId && (itemStoreId === dealStoreId || storeRoot(itemStoreId) === storeRoot(dealStoreId))) return true;
+  if (!dealStoreName) return false;
+  const itemStore = state.stores.find((store) => store.id === itemStoreId || store.id === storeRoot(itemStoreId));
+  return Boolean(itemStore && chainKey(itemStore.name) === chainKey(dealStoreName));
+}
+
+function sameDealUnit(dealUnit: string, itemUnit: string) {
+  if (!dealUnit || !itemUnit) return true;
+  return dealUnit === itemUnit;
+}
+
+/** Planned-cart match for a deal. Product and catalog keys only; store and unit must agree when both sides name them. */
+export function dealInCart(state: AppState, productId: string, storeId = "", storeName = "", unit = "") {
   const id = productId.trim();
   if (!id) return false;
   const product = state.products.find((item) => item.id === id);
   const catalogId = product?.catalogId?.trim() ?? "";
-  const name = product ? normalizeName(product.name) : "";
+  const dealStoreId = storeId.trim();
+  const dealStoreName = storeName.trim();
+  const dealUnit = (unit || product?.unit || "").trim();
   return state.list.some((item) => {
     const itemProduct = item.productId?.trim() ?? "";
     const itemCatalog = item.catalogId?.trim() ?? "";
-    if (itemProduct && itemProduct === id) return true;
-    if (catalogId && itemCatalog && itemCatalog === catalogId) return true;
-    if (catalogId && itemProduct && itemProduct === catalogId) return true;
-    return false;
+    const sameProduct =
+      (itemProduct.length > 0 && itemProduct === id) ||
+      (catalogId.length > 0 && itemCatalog === catalogId) ||
+      (catalogId.length > 0 && itemProduct === catalogId);
+    if (!sameProduct) return false;
+    if (!sameDealUnit(dealUnit, item.unit?.trim() ?? "")) return false;
+    return sameDealStore(state, dealStoreId, dealStoreName, item.targetStoreId?.trim() ?? "");
   });
+}
+
+export const RADAR_POOL_KEY = "ekonomka.radar-pool.v1";
+
+export function readRadarPool(country: string): PublicDeal[] {
+  if (typeof localStorage === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(RADAR_POOL_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as { country?: string; cards?: PublicDeal[] };
+    if (parsed.country !== country || !Array.isArray(parsed.cards)) return [];
+    return parsed.cards.flatMap((card) => {
+      const clean = publicDeal({
+        country: card.country,
+        lat: card.areaLat,
+        lng: card.areaLng,
+        storeName: card.storeName,
+        productId: card.productId,
+        promoCents: card.promoCents,
+        regularCents: card.regularCents,
+        currency: card.currency,
+        updatedAt: card.updatedAt,
+        unit: card.unit,
+        validUntil: card.validUntil,
+      });
+      return clean ? [clean] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** Same city, radius, currency, and shop-mode filter for home and radar. */
+export function visibleRadarOffers(state: AppState, now: number, cards: PublicDeal[], scope: "mine" | "all") {
+  const local = catalogOffers(state, now);
+  const regional = offersFromPool(state, cards, []);
+  const seen = new Set(regional.map((offer) => `${chainKey(offer.storeName)}|${offer.productId}`));
+  const source = regional.length ? [...regional, ...local.filter((offer) => !seen.has(`${chainKey(offer.storeName)}|${offer.productId}`))] : local;
+  const radiusKm = radiusMetersOf(state.settings.radiusMeters) / 1000;
+  const scoped = source.filter((offer) => offer.km <= radiusKm + 0.05 && (scope === "all" || storeMineRadar(state, offer.storeId, offer.storeName)));
+  const matched = scoped.filter((offer) => offer.currency === state.settings.currency);
+  return matched.length ? matched : scoped;
+}
+
+export function radarScopeOf(state: AppState): "mine" | "all" {
+  return state.stores.some((store) => store.country === state.settings.country && store.preferred) ? "mine" : "all";
 }
 
 export function matchDeal(state: AppState, productId: string, now: number): DealMatch | null {

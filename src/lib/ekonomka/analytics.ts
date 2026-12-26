@@ -1,6 +1,6 @@
 import { AFFILIATES, alignedPlace, branchIdFor, chainKey, locateStores, regionById, withBranches } from "./catalog";
 import { clamp, fromCents, lineCents, normalizeName, round2, toCents } from "./ids";
-import { isPlannedReturn } from "./quick-catalog";
+import { catalogCanonicalName, isPlaceholderName, isPlannedReturn, quickByProductId } from "./quick-catalog";
 import {
   daysInclusive,
   fromUsd,
@@ -16,8 +16,10 @@ import {
 } from "./money";
 import { forecastFor, purchasesOf } from "./predict";
 import { catalogCategory } from "./categories";
+import { plannedSpendWindowMinor } from "./planned";
+import { periodMandatoryMinor } from "./recurring";
 import { SAMPLE_PRODUCT_IDS } from "./seed";
-import type { AppState, CurrencyCode, Deal, LedgerEntry, Product, Receipt, SpendId, UnitSystem } from "./types";
+import type { AppState, CurrencyCode, Deal, LedgerEntry, ListItem, Product, Receipt, SpendId, UnitSystem } from "./types";
 import { HIDEABLE_SPEND } from "./types";
 
 const DAY = 86_400_000;
@@ -79,7 +81,21 @@ function periodFlow(state: AppState, start: Date, end: Date, mode: "live" | "clo
     if (entry.entryType === "REFUND") spent -= amount;
     if (entry.entryType === "INCOME") income += amount;
   }
+  spent += periodMandatoryMinor(state, start, end, currency, true).paid;
+  spent += plannedSpendWindowMinor(state, start, end, currency).fact;
   return { spent: fromCents(spent, currency), income: fromCents(income, currency) };
+}
+
+export function plannedInEstimate(item: ListItem) {
+  return !item.priceUnset && !isPlannedReturn(item) && !item.held && !item.leaveOut;
+}
+
+export function plannedCartCents(list: ListItem[], currency: CurrencyCode) {
+  return list.reduce((sum, item) => {
+    if (!plannedInEstimate(item)) return sum;
+    const line = lineCents(item.paidUnit, item.quantity, currency);
+    return sum + (Number.isFinite(line) ? line : 0);
+  }, 0);
 }
 
 export function budgetSnapshot(state: AppState, now: number): BudgetSnapshot {
@@ -93,10 +109,11 @@ export function budgetSnapshot(state: AppState, now: number): BudgetSnapshot {
   const base = fromCents(Math.round(toCents(state.settings.monthlyBudget, currency) * factor), currency);
   const rollover = fromCents(state.settings.rolloverEnabled ? toCents(state.settings.rolloverIn, currency) : 0, currency);
   const total = fromCents(toCents(base, currency) + toCents(rollover, currency) + toCents(income, currency), currency);
-  const cart = fromCents(state.list.reduce((sum, item) => sum + (item.priceUnset || isPlannedReturn(item) ? 0 : lineCents(item.paidUnit, item.quantity, currency)), 0), currency);
+  const cart = fromCents(plannedCartCents(state.list, currency), currency);
   const back = fromCents(state.list.reduce((sum, item) => sum + (!isPlannedReturn(item) || item.priceUnset ? 0 : lineCents(item.paidUnit, item.quantity, currency)), 0), currency);
   const spentCents = toCents(spent, currency);
-  const freeCents = toCents(total, currency) - spentCents - toCents(cart, currency) + toCents(back, currency);
+  const planMinor = periodMandatoryMinor(state, start, end, currency, true).due + plannedSpendWindowMinor(state, start, end, currency).plan;
+  const freeCents = toCents(total, currency) - spentCents - toCents(cart, currency) + toCents(back, currency) - planMinor;
   const available = fromCents(freeCents, currency);
   const daily = fromCents(freeCents > 0 ? Math.round(freeCents / daysLeft) : 0, currency);
   let saved = 0;
@@ -420,9 +437,6 @@ export function mapCenter(state: AppState) {
   if (Number.isFinite(aligned.lat) && Number.isFinite(aligned.lng)) {
     return { lat: aligned.lat, lng: aligned.lng, city: aligned.city };
   }
-  if (coords && Number.isFinite(coords.lat) && Number.isFinite(coords.lng)) {
-    return { lat: coords.lat, lng: coords.lng, city: aligned.city };
-  }
   return { lat: aligned.lat, lng: aligned.lng, city: aligned.city };
 }
 
@@ -462,9 +476,25 @@ export function storeUsed(state: AppState, storeId: string) {
     || state.list.some((item) => sameStore(storeId, item.targetStoreId));
 }
 
+/** Shops that appear on this household's receipts. */
+export function storeFromReceipts(state: AppState, storeId: string, storeName = "") {
+  if (state.receipts.some((receipt) => sameStore(storeId, receipt.storeId))) return true;
+  const key = storeName ? chainKey(storeName) : "";
+  if (!key) return false;
+  return state.receipts.some((receipt) => {
+    const store = state.stores.find((item) => sameStore(item.id, receipt.storeId));
+    return Boolean(store && chainKey(store.name) === key);
+  });
+}
+
 /** Settings favorites, plus shops this household has already used. */
 export function storeMine(state: AppState, storeId: string, storeName = "") {
   return storeChosen(state, storeId, storeName) || storeUsed(state, storeId);
+}
+
+/** Radar «Locations»: chosen places plus shops from receipt history. */
+export function storeMineRadar(state: AppState, storeId: string, storeName = "") {
+  return storeChosen(state, storeId, storeName) || storeFromReceipts(state, storeId, storeName);
 }
 
 export function nearby(state: AppState, radiusKm: number) {
@@ -678,10 +708,30 @@ export function listItemName(state: AppState, item: { productId?: string; custom
     const label = t(key);
     if (label !== key) return label;
   }
-  if (item.customName && !item.productId) return item.customName;
+  if (item.customName && !isPlaceholderName(item.customName) && !item.productId) return item.customName.trim();
   const product = item.productId ? state.products.find((entry) => entry.id === item.productId) : undefined;
-  if (!product) return item.customName ?? "Item";
-  return productLabel(product, t);
+  if (product) {
+    const label = productLabel(product, t);
+    if (!isPlaceholderName(label)) return label;
+  }
+  if (item.customName && !isPlaceholderName(item.customName)) return item.customName.trim();
+  if (item.productId && t) {
+    const key = `item.${item.productId}`;
+    const label = t(key);
+    if (label !== key && !isPlaceholderName(label)) return label;
+    const quick = quickByProductId(item.productId);
+    if (quick) {
+      const quickKey = `quick.item.${quick.id}`;
+      const quickLabel = t(quickKey);
+      if (quickLabel !== quickKey && !isPlaceholderName(quickLabel)) return quickLabel;
+    }
+  }
+  if (item.catalogId) {
+    const canonical = catalogCanonicalName(item.catalogId);
+    if (!isPlaceholderName(canonical)) return canonical;
+  }
+  const fallback = t?.("list.itemName");
+  return fallback && fallback !== "list.itemName" ? fallback : (item.customName?.trim() || item.productId || "");
 }
 
 export function savingsOnLine(paidUnit: number, regularUnit: number | null, quantity: number, currency?: CurrencyCode) {

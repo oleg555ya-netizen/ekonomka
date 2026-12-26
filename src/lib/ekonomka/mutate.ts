@@ -1,9 +1,12 @@
 import { combineQty, inferUnit, parseNamedAmount } from "./amount";
 import { catalogCategory } from "./categories";
 import { CATEGORY_SEEDS, FREE_BANK_LIMIT, FREE_LOYALTY_LIMIT, REGIONS, alignedPlace, citiesFor, locateStores, placeFor, regionById, storesFor } from "./catalog";
-import { clamp, fromCents, lineCents, normalizeName, round2, uid } from "./ids";
+import { clamp, fromCents, lineCents, normalizeName, round2, toCents, uid } from "./ids";
 import { getLanguage, translate } from "./i18n";
-import { dayKey, periodContaining, rateBetween, type BudgetSpan } from "./money";
+import { convertMinor, dayKey, parseDayKey, periodContaining, rateBetween, type BudgetSpan } from "./money";
+import { newRecurringPayment, sanitizeBillCategories, sanitizeRecurringPayment } from "./recurring";
+import { sanitizePlannedSpend } from "./planned";
+import type { PlannedSpend, RecurringFact, RecurringPayment } from "./types";
 import type {
   AppState,
   BankCard,
@@ -30,7 +33,7 @@ import type {
 import { HIDEABLE_SPEND } from "./types";
 import { isPro, PRIVACY_VERSION, radiusMetersOf } from "./upgrade";
 import { lineSaved } from "./analytics";
-import { catalogCanonicalName, categoryForLine, guessGroup, matchQuickName, quickItem } from "./quick-catalog";
+import { catalogCanonicalName, categoryForLine, categoryForNamedLine, isPlaceholderName, matchQuickName, quickByProductId, quickItem } from "./quick-catalog";
 
 export function convertCurrency(state: AppState, next: CurrencyCode, chosen = false): AppState {
   const from = state.settings.currency;
@@ -55,6 +58,23 @@ export function convertCurrency(state: AppState, next: CurrencyCode, chosen = fa
       netAmount: scale(entry.netAmount),
       taxReservedAmount: scale(entry.taxReservedAmount || 0),
       allocations: entry.allocations.map((row) => ({ ...row, amount: scale(row.amount) })),
+    })),
+    recurringPayments: (state.recurringPayments ?? []).map((row) => ({
+      ...row,
+      amountMinor: convertMinor(row.amountMinor, row.currency, next),
+      estimateMinor: row.estimateMinor == null ? null : convertMinor(row.estimateMinor, row.currency, next),
+      currency: next,
+    })),
+    recurringFacts: (state.recurringFacts ?? []).map((row) => ({
+      ...row,
+      amountMinor: convertMinor(row.amountMinor, row.currency, next),
+      currency: next,
+    })),
+    plannedSpends: (state.plannedSpends ?? []).map((row) => ({
+      ...row,
+      amountMinor: convertMinor(row.amountMinor, row.currency, next),
+      paidAmountMinor: row.paidAmountMinor == null ? null : convertMinor(row.paidAmountMinor, row.currency, next),
+      currency: next,
     })),
     list: state.list.map((item) => ({
       ...item,
@@ -462,7 +482,10 @@ export function setTier(state: AppState, subscriptionTier: AppState["settings"][
 }
 
 export function setHouseholdName(state: AppState, householdName: string): AppState {
-  return { ...state, settings: { ...state.settings, householdName: householdName.trim() || "My household" } };
+  const trimmed = householdName.trim();
+  const fallback = translate(getLanguage(), "set.householdDefault");
+  const stored = !trimmed || trimmed === "My household" || trimmed === fallback ? "My household" : trimmed;
+  return { ...state, settings: { ...state.settings, householdName: stored } };
 }
 
 export function acceptPrivacy(state: AppState, at = new Date().toISOString()): AppState {
@@ -585,19 +608,35 @@ export function addToList(
   },
 ): AppState {
   const parsed = input.customName && !input.unit ? parseNamedAmount(input.customName) : null;
-  const customName = (parsed?.name || input.customName)?.trim();
+  const rawName = (parsed?.name || input.customName)?.trim();
   const rawQty = parsed?.quantity ?? input.quantity;
   const quantity = Number.isFinite(rawQty) && rawQty > 0 ? Math.max(0.01, round2(rawQty)) : 1;
-  const named = !input.catalogId && !input.productId && customName ? matchQuickName(customName) : undefined;
-  const catalogId = input.catalogId ?? named?.id;
+  const currency = state.settings.currency;
+  const money = (value: number) => fromCents(toCents(value, currency), currency);
+  const named = !input.catalogId && !input.productId && rawName && !isPlaceholderName(rawName) ? matchQuickName(rawName) : undefined;
+  const product = input.productId ? state.products.find((entry) => entry.id === input.productId) : undefined;
+  const quick = (input.catalogId ? quickItem(input.catalogId) : undefined)
+    ?? named
+    ?? (!product && input.productId ? quickByProductId(input.productId) : undefined);
+  const catalogId = input.catalogId ?? named?.id ?? (!product ? quick?.id : undefined);
+  const productId = input.productId ?? named?.productId ?? quick?.productId;
+  const customName = !isPlaceholderName(rawName)
+    ? rawName
+    : (product?.name?.trim() || (quick ? catalogCanonicalName(quick.id) : undefined));
+  if (isPlaceholderName(customName) && !productId && !catalogId) return state;
   const categoryId = input.categoryId === "return" || input.categoryId === "deposit"
     ? input.categoryId
-    : catalogCategory(input.categoryId ?? named?.categoryId ?? (customName ? guessGroup(customName) : undefined));
-  const unit = input.unit ?? parsed?.unit ?? named?.unit ?? (customName ? inferUnit(customName) : undefined);
+    : catalogCategory(categoryForNamedLine({
+        catalogId,
+        productId,
+        categoryId: input.categoryId ?? named?.categoryId ?? quick?.categoryId,
+        customName,
+      }, product?.categoryId, customName ?? ""));
+  const unit = input.unit ?? parsed?.unit ?? named?.unit ?? quick?.unit ?? (customName ? inferUnit(customName) : undefined);
   const customKey = customName?.toLowerCase();
   const open = state.list.filter((item) => !item.separate);
   const byCatalog = catalogId ? open.find((item) => item.catalogId === catalogId) : undefined;
-  const byProduct = !byCatalog && input.productId ? open.find((item) => item.productId === input.productId) : undefined;
+  const byProduct = !byCatalog && productId ? open.find((item) => item.productId === productId) : undefined;
   const byName = !byCatalog && !byProduct && customKey ? open.find((item) => item.customName?.trim().toLowerCase() === customKey) : undefined;
   const existing = input.asSeparate ? undefined : (byCatalog ?? byProduct ?? byName);
   if (existing && input.skipIfPresent) return state;
@@ -609,11 +648,11 @@ export function addToList(
           ? {
               ...item,
               quantity: round2(item.quantity + quantity),
-              paidUnit: input.priceUnset ? item.paidUnit : round2(input.paidUnit),
+              paidUnit: input.priceUnset ? item.paidUnit : money(input.paidUnit),
               priceUnset: input.priceUnset ? item.priceUnset : false,
-              regularUnit: input.regularUnit === undefined ? item.regularUnit : input.regularUnit,
+              regularUnit: input.regularUnit === undefined ? item.regularUnit : input.regularUnit == null ? null : money(input.regularUnit),
               targetStoreId: input.storeId ?? item.targetStoreId,
-              unit: unit ?? item.unit,
+              unit: item.unit ?? unit,
               categoryId: categoryId ?? item.categoryId,
               categoryLabel: input.categoryLabel ?? item.categoryLabel,
               catalogId: catalogId ?? item.catalogId,
@@ -627,12 +666,12 @@ export function addToList(
   }
   const item: ListItem = {
     id: uid("li"),
-    productId: input.productId ?? named?.productId,
+    productId,
     customName,
     quantity: round2(quantity),
-    paidUnit: input.priceUnset ? 0 : round2(Math.max(0, input.paidUnit)),
+    paidUnit: input.priceUnset ? 0 : money(Math.max(0, input.paidUnit)),
     priceUnset: input.priceUnset || undefined,
-    regularUnit: input.regularUnit == null ? null : round2(input.regularUnit),
+    regularUnit: input.regularUnit == null ? null : money(input.regularUnit),
     targetStoreId: input.storeId,
     unit,
     categoryId,
@@ -732,14 +771,14 @@ function restockProduct(product: Product, line: PurchaseLine): Product {
   };
 }
 
-function resolvePurchaseLine(line: PurchaseLine): PurchaseLine {
+function resolvePurchaseLine(line: PurchaseLine, currency: CurrencyCode): PurchaseLine {
   const named = line.catalogId ? undefined : matchQuickName(line.name);
   const quick = (line.catalogId ? quickItem(line.catalogId) : undefined) ?? named;
   const productId = line.productId || quick?.productId;
   const catalogId = quick?.id ?? line.catalogId;
   const adoptCatalog = Boolean(named && line.unit === "pcs" && (line.categoryId === "pantry" || !line.categoryId) && (named.unit !== "pcs" || named.categoryId !== "pantry"));
   const unit = adoptCatalog && named ? named.unit : line.unit || quick?.unit || "pcs";
-  const paid = Number.isFinite(line.paidUnit) ? round2(Math.max(0, line.paidUnit)) : 0;
+  const paid = Number.isFinite(line.paidUnit) ? fromCents(toCents(Math.max(0, line.paidUnit), currency), currency) : 0;
   const name = line.name.trim() || (quick ? catalogCanonicalName(quick.id) : "");
   return {
     ...line,
@@ -750,9 +789,9 @@ function resolvePurchaseLine(line: PurchaseLine): PurchaseLine {
     unit,
     measure: measureOf(unit),
     unitVolume: line.unitVolume > 0 ? line.unitVolume : 1,
-    quantity: Number.isFinite(line.quantity) ? round2(Math.max(0, line.quantity)) : 0,
+    quantity: Number.isFinite(line.quantity) ? Math.max(0, line.quantity) : 0,
     paidUnit: paid,
-    regularUnit: line.regularUnit != null && Number.isFinite(line.regularUnit) ? round2(line.regularUnit) : null,
+    regularUnit: line.regularUnit != null && Number.isFinite(line.regularUnit) ? fromCents(toCents(line.regularUnit, currency), currency) : null,
   };
 }
 
@@ -787,7 +826,7 @@ export function commitPurchase(
   let next = state;
   const items: ReceiptItem[] = [];
   for (const raw of input.lines) {
-    const line = resolvePurchaseLine(raw);
+    const line = resolvePurchaseLine(raw, input.currency);
     if (!line.name.trim() || !(line.quantity > 0)) continue;
     const created = ensureProduct(next, line);
     const regular = line.promo && line.regularUnit == null ? null : line.regularUnit;
@@ -821,7 +860,7 @@ export function commitPurchase(
         currency: input.currency,
         baseCurrency: next.settings.currency,
         exchangeRateToBase: input.currency === next.settings.currency ? 1 : input.exchangeRateToBase,
-        taxAmount: round2(Math.max(0, input.taxAmount)),
+        taxAmount: fromCents(toCents(Math.max(0, Number.isFinite(input.taxAmount) ? input.taxAmount : 0), input.currency), input.currency),
         items,
       },
     ],
@@ -957,6 +996,100 @@ export function checkout(
   if (next === state) return state;
   const checkedIds = new Set(chosen.map((item) => item.id));
   return { ...next, list: next.list.filter((item) => !checkedIds.has(item.id)) };
+}
+
+function payableChecked(item: ListItem) {
+  return Boolean(
+    item.checked &&
+      !item.leaveOut &&
+      !item.priceUnset &&
+      Number.isFinite(item.paidUnit) &&
+      item.paidUnit >= 0 &&
+      Number.isFinite(item.quantity) &&
+      item.quantity > 0,
+  );
+}
+
+function majorUnit(value: number, currency: CurrencyCode) {
+  if (!Number.isFinite(value) || value < 0) return 0;
+  return fromCents(toCents(value, currency), currency);
+}
+
+/** Checked priced lines become a receipt. Unchecked lines and lines without a price stay in the cart. */
+export function payCheckedCart(state: AppState): AppState {
+  const payable = state.list.filter(payableChecked);
+  if (!payable.length) return state;
+  const currency = state.settings.currency;
+  const fallbackStore =
+    payable.find((item) => item.targetStoreId)?.targetStoreId ||
+    state.stores.find((store) => store.preferred)?.id ||
+    state.stores[0]?.id ||
+    "store";
+  const recorded = new Set<string>();
+  let next = state;
+  for (const item of payable) {
+    if (item.categoryId !== "return" && item.categoryId !== "deposit") continue;
+    const cents = lineCents(item.paidUnit, item.quantity, currency);
+    if (!Number.isFinite(cents) || cents <= 0) continue;
+    const credited = addLedgerEntry(next, {
+      entryType: "REFUND",
+      netAmount: fromCents(cents, currency),
+      categoryId: item.categoryId === "deposit" ? "groceries" : "personal",
+      note: item.customName?.trim() || item.categoryId,
+    });
+    if (credited === next) continue;
+    next = credited;
+    recorded.add(item.id);
+  }
+  const groups = new Map<string, { ids: string[]; lines: PurchaseLine[] }>();
+  for (const item of payable) {
+    if (item.categoryId === "return" || item.categoryId === "deposit") continue;
+    const quick = item.catalogId ? quickItem(item.catalogId) : undefined;
+    const productId = item.productId ?? quick?.productId;
+    const product = productId ? state.products.find((entry) => entry.id === productId) : undefined;
+    const unit = item.unit ?? quick?.unit ?? product?.unit ?? "pcs";
+    const paid = majorUnit(item.paidUnit, currency);
+    const regular = item.regularUnit != null && Number.isFinite(item.regularUnit) ? majorUnit(item.regularUnit, currency) : null;
+    const name = item.catalogId ? catalogCanonicalName(item.catalogId) : (product?.name ?? item.customName?.trim() ?? "");
+    if (!name.trim()) continue;
+    const line: PurchaseLine = {
+      name,
+      categoryId: categoryForLine(item, product?.categoryId),
+      quantity: item.quantity,
+      unit,
+      measure: measureOf(unit),
+      unitVolume: product?.unitVolume && product.unitVolume > 0 ? product.unitVolume : 1,
+      paidUnit: paid,
+      regularUnit: regular,
+      promo: regular != null && regular > paid,
+      barcode: product?.barcode,
+      productId,
+      catalogId: item.catalogId,
+      party: item.party,
+    };
+    const shop = item.targetStoreId || fallbackStore;
+    const group = groups.get(shop) ?? { ids: [], lines: [] };
+    group.ids.push(item.id);
+    group.lines.push(line);
+    groups.set(shop, group);
+  }
+  const purchasedAt = new Date().toISOString();
+  for (const [storeId, group] of groups) {
+    const committed = commitPurchase(next, {
+      storeId,
+      bankCardId: null,
+      purchasedAt,
+      currency,
+      exchangeRateToBase: 1,
+      taxAmount: 0,
+      lines: group.lines,
+    });
+    if (committed === next) continue;
+    next = committed;
+    for (const id of group.ids) recorded.add(id);
+  }
+  if (!recorded.size) return state;
+  return { ...next, list: next.list.filter((item) => !recorded.has(item.id)) };
 }
 
 /** Records planned lines included in this payment, once. Unchecked lines stay on the plan. */
@@ -1145,3 +1278,209 @@ export function blankCategories() {
 
 export const BARCODE_FORMATS: BarcodeFormat[] = ["EAN13", "EAN8", "CODE128", "CODE39", "QR", "AZTEC", "PDF417"];
 export const PAY_NETWORKS: PayNetwork[] = ["VISA", "MASTERCARD", "AMEX", "INTERAC", "OTHER"];
+
+export function addRecurringPayment(state: AppState, input: Omit<RecurringPayment, "id" | "createdAt">): AppState {
+  const payment = sanitizeRecurringPayment(newRecurringPayment(input), state.settings.currency);
+  if (!payment) return state;
+  return { ...state, recurringPayments: [...(state.recurringPayments ?? []), payment] };
+}
+
+export function addBillCategory(state: AppState, name: string): AppState {
+  const trimmed = name.trim().slice(0, 40);
+  if (!trimmed) return state;
+  const current = sanitizeBillCategories(state.billCategories);
+  if (current.some((row) => row.name.toLowerCase() === trimmed.toLowerCase())) {
+    return {
+      ...state,
+      billCategories: current.map((row) => (row.name.toLowerCase() === trimmed.toLowerCase() ? { ...row, hidden: false } : row)),
+    };
+  }
+  return { ...state, billCategories: [...current, { id: uid("bc"), name: trimmed, hidden: false }].slice(0, 24) };
+}
+
+export function hideBillCategory(state: AppState, id: string, hidden = true): AppState {
+  return {
+    ...state,
+    billCategories: sanitizeBillCategories(state.billCategories).map((row) => (row.id === id ? { ...row, hidden } : row)),
+  };
+}
+
+export function removeBillCategory(state: AppState, id: string): AppState {
+  return {
+    ...state,
+    billCategories: sanitizeBillCategories(state.billCategories).filter((row) => row.id !== id),
+  };
+}
+
+function upsertFact(state: AppState, fact: RecurringFact): AppState {
+  const rest = (state.recurringFacts ?? []).filter((row) => !(row.paymentId === fact.paymentId && row.periodKey === fact.periodKey));
+  return { ...state, recurringFacts: [...rest, fact] };
+}
+
+export function markRecurringPaid(state: AppState, paymentId: string, periodKey: string, amountMinor: number): AppState {
+  const payment = (state.recurringPayments ?? []).find((row) => row.id === paymentId);
+  if (!payment || !parseDayKey(periodKey)) return state;
+  const existing = (state.recurringFacts ?? []).find((row) => row.paymentId === paymentId && row.periodKey === periodKey);
+  if (existing?.status === "paid") return state;
+  const minor = Number.isFinite(amountMinor) ? Math.max(0, Math.round(amountMinor)) : 0;
+  if (!payment.isVariableAmount && minor <= 0 && payment.amountMinor <= 0) return state;
+  if (payment.isVariableAmount && minor <= 0) return state;
+  const paidMinor = payment.isVariableAmount ? minor : payment.amountMinor;
+  let next = upsertFact(state, {
+    id: uid("billfact"),
+    paymentId,
+    periodKey,
+    amountMinor: paidMinor,
+    currency: payment.currency,
+    paidAt: new Date().toISOString(),
+    status: "paid",
+    postponedTo: null,
+  });
+  if (payment.remainingPayments != null) {
+    const left = Math.max(0, payment.remainingPayments - 1);
+    next = {
+      ...next,
+      recurringPayments: next.recurringPayments.map((row) =>
+        row.id === paymentId ? { ...row, remainingPayments: left, status: left === 0 ? "archived" : row.status } : row,
+      ),
+    };
+  }
+  return next;
+}
+
+export function unmarkRecurringPaid(state: AppState, paymentId: string, periodKey: string): AppState {
+  const payment = (state.recurringPayments ?? []).find((row) => row.id === paymentId);
+  const existing = (state.recurringFacts ?? []).find((row) => row.paymentId === paymentId && row.periodKey === periodKey);
+  if (!payment || existing?.status !== "paid") return state;
+  const facts = (state.recurringFacts ?? []).filter((row) => !(row.paymentId === paymentId && row.periodKey === periodKey));
+  if (payment.remainingPayments == null) return { ...state, recurringFacts: facts };
+  const left = payment.remainingPayments + 1;
+  return {
+    ...state,
+    recurringFacts: facts,
+    recurringPayments: state.recurringPayments.map((row) =>
+      row.id === paymentId ? { ...row, remainingPayments: left, status: row.status === "archived" ? "active" : row.status } : row,
+    ),
+  };
+}
+
+export function postponeRecurring(state: AppState, paymentId: string, periodKey: string, days: number): AppState {
+  const payment = (state.recurringPayments ?? []).find((row) => row.id === paymentId);
+  const origin = parseDayKey(periodKey);
+  if (!payment || !origin) return state;
+  const existing = (state.recurringFacts ?? []).find((row) => row.paymentId === paymentId && row.periodKey === periodKey);
+  const from = parseDayKey(existing?.postponedTo ?? periodKey) ?? origin;
+  const nextDay = new Date(from.getFullYear(), from.getMonth(), from.getDate() + Math.max(1, Math.round(days) || 1));
+  return upsertFact(state, {
+    id: existing?.id ?? uid("billfact"),
+    paymentId,
+    periodKey,
+    amountMinor: payment.amountMinor,
+    currency: payment.currency,
+    paidAt: new Date().toISOString(),
+    status: "postponed",
+    postponedTo: dayKey(nextDay),
+  });
+}
+
+export function skipRecurringCycle(state: AppState, paymentId: string, periodKey: string): AppState {
+  const payment = (state.recurringPayments ?? []).find((row) => row.id === paymentId);
+  if (!payment || !parseDayKey(periodKey)) return state;
+  return upsertFact(state, {
+    id: uid("billfact"),
+    paymentId,
+    periodKey,
+    amountMinor: 0,
+    currency: payment.currency,
+    paidAt: new Date().toISOString(),
+    status: "skipped",
+    postponedTo: null,
+  });
+}
+
+export function postponeRecurringTo(state: AppState, paymentId: string, periodKey: string, dateKey: string): AppState {
+  const payment = (state.recurringPayments ?? []).find((row) => row.id === paymentId);
+  const origin = parseDayKey(periodKey);
+  const next = parseDayKey(dateKey);
+  if (!payment || !origin || !next) return state;
+  const existing = (state.recurringFacts ?? []).find((row) => row.paymentId === paymentId && row.periodKey === periodKey);
+  if (existing?.status === "paid" || existing?.status === "skipped") return state;
+  return upsertFact(state, {
+    id: existing?.id ?? uid("billfact"),
+    paymentId,
+    periodKey,
+    amountMinor: payment.amountMinor,
+    currency: payment.currency,
+    paidAt: new Date().toISOString(),
+    status: "postponed",
+    postponedTo: dayKey(next),
+  });
+}
+
+function shiftDay(date: Date, days: number) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
+}
+
+function dayDelta(from: Date, to: Date) {
+  const start = Date.UTC(from.getFullYear(), from.getMonth(), from.getDate());
+  const end = Date.UTC(to.getFullYear(), to.getMonth(), to.getDate());
+  return Math.round((end - start) / 86_400_000);
+}
+
+export function rescheduleRecurring(state: AppState, paymentId: string, periodKey: string, dateKey: string): AppState {
+  const payment = (state.recurringPayments ?? []).find((row) => row.id === paymentId);
+  const origin = parseDayKey(periodKey);
+  const next = parseDayKey(dateKey);
+  if (!payment || !origin || !next) return state;
+  const existing = (state.recurringFacts ?? []).find((row) => row.paymentId === paymentId && row.periodKey === periodKey);
+  if (existing?.status === "paid" || existing?.status === "skipped") return state;
+  const nextKey = dayKey(next);
+  let updated = { ...payment, dayOfMonth: next.getDate() };
+  if (payment.interval === "monthly") {
+    const anchor = parseDayKey(payment.anchorDate);
+    if (anchor && next < anchor) updated = { ...updated, anchorDate: nextKey };
+  } else if (payment.interval === "custom_days") {
+    const anchor = parseDayKey(payment.anchorDate) ?? origin;
+    updated = { ...updated, anchorDate: dayKey(shiftDay(anchor, dayDelta(origin, next))) };
+  } else {
+    updated = { ...updated, anchorDate: nextKey };
+  }
+  return {
+    ...state,
+    recurringPayments: (state.recurringPayments ?? []).map((row) => (row.id === paymentId ? updated : row)),
+    recurringFacts: (state.recurringFacts ?? []).filter((row) => !(row.paymentId === paymentId && row.status === "postponed")),
+  };
+}
+
+export function addPlannedSpend(state: AppState, input: Omit<PlannedSpend, "id" | "createdAt" | "status" | "paidAmountMinor" | "paidAt">): AppState {
+  const spend = sanitizePlannedSpend(
+    { ...input, id: uid("plan"), status: "planned", paidAmountMinor: null, paidAt: null, createdAt: new Date().toISOString() },
+    state.settings.currency,
+  );
+  if (!spend || spend.amountMinor <= 0) return state;
+  return { ...state, plannedSpends: [...(state.plannedSpends ?? []), spend] };
+}
+
+export function markPlannedSpendPaid(state: AppState, spendId: string, amountMinor?: number): AppState {
+  const row = (state.plannedSpends ?? []).find((item) => item.id === spendId);
+  if (!row || row.status === "paid") return state;
+  const minor = amountMinor == null ? row.amountMinor : Math.max(0, Math.round(amountMinor));
+  if (!Number.isFinite(minor) || minor <= 0) return state;
+  return {
+    ...state,
+    plannedSpends: state.plannedSpends.map((item) =>
+      item.id === spendId ? { ...item, status: "paid", paidAmountMinor: minor, paidAt: new Date().toISOString() } : item,
+    ),
+  };
+}
+
+export function unmarkPlannedSpendPaid(state: AppState, spendId: string): AppState {
+  const row = (state.plannedSpends ?? []).find((item) => item.id === spendId);
+  if (!row || row.status !== "paid") return state;
+  return {
+    ...state,
+    plannedSpends: state.plannedSpends.map((item) =>
+      item.id === spendId ? { ...item, status: "planned", paidAmountMinor: null, paidAt: null } : item,
+    ),
+  };
+}

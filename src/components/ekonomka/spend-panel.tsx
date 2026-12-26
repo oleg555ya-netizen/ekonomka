@@ -11,9 +11,9 @@ import { SPEND_IDS, type SpendId, type Unit } from "@/lib/ekonomka/types";
 import { useSheet } from "./sheet-context";
 import { BrandMark } from "./brand-mark";
 import { CategoryMark } from "./category-mark";
+import { QtyPill } from "./qty-pill";
 import { btnPrimary, fieldClass } from "./ui";
 
-const UNITS: Unit[] = ["pcs", "kg", "g", "l"];
 
 type Draft = {
   key: string;
@@ -248,13 +248,14 @@ export function SpendPanel({ categoryId, onBack, onOpenCart }: { categoryId: Spe
       <div className="grid gap-2">
         <input className={fieldClass} value={line.name} placeholder={t("cart.billName")} onChange={(event) => patch({ name: event.target.value })} />
         {groceries ? (
-          <div className="grid grid-cols-3 gap-2">
-            <input className={fieldClass} inputMode="decimal" value={line.qty} placeholder={t("cart.billQty")} onChange={(event) => patch({ qty: event.target.value })} />
-            <select className={fieldClass} value={line.unit} onChange={(event) => patch({ unit: event.target.value as Unit })}>
-              {UNITS.map((unit) => <option key={unit} value={unit}>{t(`unit.${unit}`)}</option>)}
-            </select>
+          <>
+            <QtyPill
+              quantity={Number(line.qty.replace(",", ".")) || 1}
+              unit={line.unit}
+              onChange={(next) => patch({ qty: String(next.quantity), unit: next.unit })}
+            />
             <input className={fieldClass} inputMode="decimal" value={line.amount} placeholder={t("cart.billAmount")} onChange={(event) => patch({ amount: event.target.value })} />
-          </div>
+          </>
         ) : (
           <>
             <input className={fieldClass} inputMode="decimal" value={line.amount} placeholder={t("cart.billAmount")} onChange={(event) => patch({ amount: event.target.value })} />

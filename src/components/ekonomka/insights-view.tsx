@@ -3,12 +3,13 @@ import { Link } from "@tanstack/react-router";
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import { budgetSnapshot, categoryNet, categoryReceiptRows, inflationIndex, periodSpendBy, savingsByStore, topSavedProducts, visibleLedger } from "@/lib/ekonomka/analytics";
 import { useCart } from "@/lib/ekonomka/context";
-import { formatMoney } from "@/lib/ekonomka/money";
+import { dayKey, formatMoney, startOfDay } from "@/lib/ekonomka/money";
 import { removeLedgerEntry, setHouseholdView, toggleLedgerHidden } from "@/lib/ekonomka/mutate";
 import { useT } from "@/lib/ekonomka/i18n";
 import { catalogCategory, categoryIconName, categoryName, usedCategoryIds } from "@/lib/ekonomka/categories";
 import { HIDEABLE_SPEND } from "@/lib/ekonomka/types";
 import { fromCents, toCents } from "@/lib/ekonomka/ids";
+import { formatMinor, periodMandatoryMinor } from "@/lib/ekonomka/recurring";
 import { canUse, isProActive } from "@/lib/ekonomka/upgrade";
 import { PeriodPanel } from "./calendar";
 import { useSheet } from "./sheet-context";
@@ -35,11 +36,60 @@ function listName(products: { id: string; name: string }[], id: string, t: (key:
   return label === key ? product.name : label;
 }
 
+const TAB_CHIP = "inline-flex min-h-11 shrink-0 items-center justify-center rounded-full border border-primary px-2.5 text-center text-sm leading-snug font-bold whitespace-nowrap";
+
+function DonutBlock({
+  rows,
+  currency,
+}: {
+  rows: { id: string; name: string; value: number }[];
+  currency: Parameters<typeof formatMoney>[1];
+}) {
+  const slices = rows
+    .map((row) => ({ ...row, cents: Math.max(0, toCents(row.value, currency)) }))
+    .filter((row) => row.cents > 0);
+  const totalCents = slices.reduce((sum, row) => sum + row.cents, 0);
+  if (!slices.length) return null;
+  return (
+    <div className="grid gap-3">
+      <div className="h-56">
+        <ResponsiveContainer width="100%" height="100%">
+          <PieChart>
+            <Pie data={slices} dataKey="cents" nameKey="name" innerRadius={48} outerRadius={76}>
+              {slices.map((entry, index) => (
+                <Cell key={entry.id} fill={COLORS[index % COLORS.length]} />
+              ))}
+            </Pie>
+            <Tooltip formatter={(value) => formatMoney(fromCents(Number(value), currency), currency)} />
+          </PieChart>
+        </ResponsiveContainer>
+      </div>
+      <ul className="grid gap-2">
+        {slices.map((row, index) => {
+          const share = totalCents > 0 ? Math.round((row.cents * 100) / totalCents) : 0;
+          return (
+            <li key={row.id} className="grid gap-1">
+              <div className="flex items-baseline justify-between gap-3 text-sm font-semibold">
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="size-2.5 shrink-0 rounded-full" style={{ background: COLORS[index % COLORS.length] }} aria-hidden />
+                  <span className="min-w-0 truncate">{row.name}</span>
+                </span>
+                <span className="shrink-0 font-sans tabular-nums">{formatMoney(fromCents(row.cents, currency), currency)}</span>
+              </div>
+              <p className="pl-4 text-sm font-sans text-muted tabular-nums">{share}%</p>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 export function InsightsView() {
   const { state, update } = useCart();
   const { open } = useSheet();
   const t = useT();
-  const now = useMemo(() => Date.now(), [state]);
+  const now = useMemo(() => Date.now(), [state, state.settings.budgetSpan, state.settings.budgetAnchor, state.settings.budgetRangeEnd, state.settings.budgetStartDay]);
   const snap = budgetSnapshot(state, now);
   const categories = periodSpendBy(state, now, "category").map((row) => {
     const name = categoryName(state, catalogCategory(row.id), t);
@@ -55,6 +105,9 @@ export function InsightsView() {
   const [openSpend, setOpenSpend] = useState<string | null>(null);
   const [showAllCats, setShowAllCats] = useState(false);
   const [tab, setTab] = useState<AnalyticsTab>("category");
+  const [includeSubs, setIncludeSubs] = useState(false);
+  const [planDay, setPlanDay] = useState(() => dayKey(startOfDay(new Date())));
+  const mandatory = periodMandatoryMinor(state, snap.start, snap.end, state.settings.currency, includeSubs);
   const conceal = household && asMember;
   const visibleSpend = usedCategoryIds(state).filter((id) => state.settings.spendVisible[id] !== false);
   const visibleSpendCents = visibleSpend.reduce((sum, id) => sum + toCents(categoryNet(state, id, now, conceal), state.settings.currency), 0);
@@ -87,17 +140,34 @@ export function InsightsView() {
           <p className="font-display text-2xl">{formatMoney(snap.saved + state.settings.closedNetSavingsAmount, state.settings.currency)}</p>
         </article>
       </section>
+      {mandatory.total > 0 ? (
+        <section className="rounded-card bg-card p-3 shadow-card md:col-span-2 lg:col-span-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <p className="text-sm font-bold text-muted">{t("bill.budgetLine")}</p>
+            <p className="font-sans font-bold tabular-nums">{t("bill.factShort")} {formatMoney(formatMinor(mandatory.paid, state.settings.currency), state.settings.currency)} · {t("bill.planShort")} {formatMoney(formatMinor(mandatory.due, state.settings.currency), state.settings.currency)}</p>
+          </div>
+          <p className="mt-1 text-sm text-muted">{t("bill.budgetHint")}</p>
+          <button type="button" className={`${includeSubs ? chipOn : chipOff} mt-2`} onClick={() => setIncludeSubs((value) => !value)}>
+            {includeSubs ? t("bill.hideSubs") : t("bill.showSubs")}
+          </button>
+        </section>
+      ) : null}
       <section className="rounded-card bg-card p-3 shadow-card md:col-span-2 lg:col-span-3">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-display text-2xl">{t("ins.calendar")}</h2>
-          <button type="button" className="tap" onClick={() => open({ id: "calendar" })}>
-            {t("ins.editStart")}
-          </button>
+          <div className="flex min-w-0 flex-wrap justify-end gap-2">
+            <button type="button" className="tap max-w-full whitespace-normal" onClick={() => open({ id: "day", date: planDay })}>
+              {t("cal.plan")}
+            </button>
+            <button type="button" className="tap" onClick={() => open({ id: "calendar" })}>
+              {t("ins.editStart")}
+            </button>
+          </div>
         </div>
-        <PeriodPanel />
+        <PeriodPanel daySheet onSelected={setPlanDay} />
       </section>
       <section className="min-w-0 rounded-card bg-card p-3 shadow-card md:col-span-2 lg:col-span-3">
-        <div role="tablist" aria-label={t("ins.title")} className="flex gap-2 overflow-x-auto overscroll-x-contain pb-1">
+        <div role="tablist" aria-label={t("ins.title")} className="flex min-w-0 max-w-full gap-1.5 overflow-x-auto overscroll-x-contain pb-1">
           {ANALYTICS_TABS.map((id) => {
             const active = tab === id;
             return (
@@ -108,7 +178,7 @@ export function InsightsView() {
                 id={`analytics-tab-${id}`}
                 aria-selected={active}
                 aria-controls={`analytics-panel-${id}`}
-                className={`${active ? chipOn : chipOff} shrink-0`}
+                className={`${TAB_CHIP} ${active ? "bg-primary text-paper" : "bg-primary-soft text-ink"}`}
                 onClick={() => setTab(id)}
               >
                 {t(TAB_LABEL[id])}
@@ -173,39 +243,46 @@ export function InsightsView() {
               {savedStores.length === 0 ? (
                 <p className="text-sm text-muted">{t("ins.noSavings")}</p>
               ) : (
-                <p className="flex items-baseline justify-between text-sm font-bold">
-                  <span>{t("ins.totalSaved")}</span>
-                  <span className="font-sans tabular-nums">{formatMoney(savingsTotal, state.settings.currency)}</span>
-                </p>
+                <>
+                  <p className="flex items-baseline justify-between text-sm font-bold">
+                    <span>{t("ins.totalSaved")}</span>
+                    <span className="font-sans tabular-nums">{formatMoney(fromCents(toCents(savingsTotal, state.settings.currency), state.settings.currency), state.settings.currency)}</span>
+                  </p>
+                  <DonutBlock
+                    currency={state.settings.currency}
+                    rows={savedStores.map((row) => ({
+                      id: row.id,
+                      name: state.stores.find((store) => store.id === row.id)?.name ?? t("ins.shop"),
+                      value: row.value,
+                    }))}
+                  />
+                </>
               )}
-              <ul className="grid gap-2">
-                {savedStores.map((row) => (
-                  <li key={row.id} className="flex items-baseline justify-between gap-3 text-sm font-semibold">
-                    <span className="min-w-0 truncate">{state.stores.find((store) => store.id === row.id)?.name ?? t("ins.shop")}</span>
-                    <span className="font-sans tabular-nums">{formatMoney(row.value, state.settings.currency)}</span>
-                  </li>
-                ))}
-                {savedProducts.map((row) => (
-                  <li key={row.id} className="flex items-baseline justify-between gap-3 text-sm text-muted">
-                    <span className="min-w-0 truncate">{listName(state.products, row.id, t)}</span>
-                    <span className="font-sans tabular-nums">{formatMoney(row.value, state.settings.currency)}</span>
-                  </li>
-                ))}
-              </ul>
+              {savedProducts.length ? (
+                <ul className="grid gap-2">
+                  {savedProducts.map((row) => (
+                    <li key={row.id} className="flex items-baseline justify-between gap-3 text-sm text-muted">
+                      <span className="min-w-0 truncate">{listName(state.products, row.id, t)}</span>
+                      <span className="font-sans tabular-nums">{formatMoney(row.value, state.settings.currency)}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
             </div>
           ) : null}
           {tab === "card" ? (
-            <ul className="grid gap-2">
-              {cards.length === 0 ? <li className="text-sm text-muted">{t("ins.noSpend")}</li> : null}
-              {cards.map((row) => (
-                <li key={row.id} className="flex items-baseline justify-between gap-3 text-sm font-semibold">
-                  <span className="min-w-0 truncate">
-                    {row.id === "none" ? t("ins.noCard") : state.bankCards.find((card) => card.id === row.id)?.alias ?? t("wallet.cards")}
-                  </span>
-                  <span className="font-sans tabular-nums">{formatMoney(row.value, state.settings.currency)}</span>
-                </li>
-              ))}
-            </ul>
+            cards.length === 0 ? (
+              <p className="text-sm text-muted">{t("ins.noSpend")}</p>
+            ) : (
+              <DonutBlock
+                currency={state.settings.currency}
+                rows={cards.map((row) => ({
+                  id: row.id,
+                  name: row.id === "none" ? t("ins.noCard") : state.bankCards.find((card) => card.id === row.id)?.alias ?? t("wallet.cards"),
+                  value: row.value,
+                }))}
+              />
+            )
           ) : null}
         </div>
       </section>

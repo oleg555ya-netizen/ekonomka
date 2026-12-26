@@ -24,6 +24,9 @@ export type Sheet =
   | { id: "checkout" }
   | { id: "pro" }
   | { id: "money" }
+  | { id: "bill"; date?: string }
+  | { id: "day"; date: string }
+  | { id: "spend"; date: string }
   | null;
 
 type OpenSheet = Exclude<Sheet, null>;

@@ -2,19 +2,20 @@ import { useEffect, useMemo, useRef, useState, type ComponentType } from "react"
 import { useCanGoBack, useNavigate, useRouter } from "@tanstack/react-router";
 import { ChevronDown, LocateFixed } from "lucide-react";
 import { toast } from "sonner";
-import { activeDeals, mapCenter, nearby, storeMine } from "@/lib/ekonomka/analytics";
-import { citiesFor, nearestCity, type Place } from "@/lib/ekonomka/catalog";
+import { mapCenter, nearby, storeMineRadar } from "@/lib/ekonomka/analytics";
+import { alignedPlace, citiesFor, nearestCity, type Place } from "@/lib/ekonomka/catalog";
 import { canonicalCityId } from "@/lib/ekonomka/city-names";
 import { useCart } from "@/lib/ekonomka/context";
 import { requestDeviceLocation, resolvePlace } from "@/lib/ekonomka/geo";
 import { addToList, rememberPlace, restoreSavedPlace, setConsents, setDistanceUnit, setRadius } from "@/lib/ekonomka/mutate";
-import { dealInCart, placeDealStore } from "@/lib/ekonomka/deal-cards";
+import { dealInCart, radarScopeOf, readRadarPool } from "@/lib/ekonomka/deal-cards";
 import { convertMinor, formatRadius, fromMinor, prefersMetricDistance } from "@/lib/ekonomka/money";
 import { getLanguage, localizeCity, useT } from "@/lib/ekonomka/i18n";
 import { setDealsView, takeRadarArm } from "@/lib/ekonomka/nav";
 import { radiusMetersOf } from "@/lib/ekonomka/upgrade";
 import { categoryForLine } from "@/lib/ekonomka/quick-catalog";
-import type { Tone } from "@/lib/ekonomka/types";
+import { catalogPlaceCategory, loadMapPlaces, mergeRadarPlaces, RADAR_PLACE_CATS, type RadarPlace, type RadarPlaceCat } from "@/lib/ekonomka/radar-places";
+import type { Tone, Unit } from "@/lib/ekonomka/types";
 import { openStoreRoute, RadarStores } from "./radar-stores";
 import { SchematicRadar } from "./schematic-radar";
 import { BrandMark } from "./brand-mark";
@@ -92,25 +93,35 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
   const [mapDown, setMapDown] = useState(false);
   const now = useMemo(() => Date.now(), [state]);
   const [selected, setSelected] = useState<string | null>(null);
-  const [scope, setScope] = useState<"mine" | "all">("mine");
+  const [scope, setScope] = useState<"mine" | "all">(() => radarScopeOf(state));
+  const [mapPlaces, setMapPlaces] = useState<RadarPlace[]>([]);
+  const [placeCat, setPlaceCat] = useState<"all" | RadarPlaceCat>("all");
+  const [routeNote, setRouteNote] = useState("");
+  const [poolCards, setPoolCards] = useState(() => readRadarPool(state.settings.country));
   const imperial = !prefersMetricDistance(state.settings);
   const radiusKm = radiusMetersOf(state.settings.radiusMeters) / 1000;
   const distanceUnit = state.settings.distanceUnit === "auto" ? (imperial ? "mi" : "km") : state.settings.distanceUnit;
-  const nearIds = useMemo(() => new Set(nearby(state, radiusKm).filter(({ store }) => scope === "all" || storeMine(state, store.id, store.name)).map((item) => item.store.id)), [state, radiusKm, scope]);
-  const counts = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const deal of activeDeals(state, now)) {
-      const placed = placeDealStore(state, deal.storeId);
-      if (!placed || !nearIds.has(placed.store.id) || dealInCart(state, deal.productId)) continue;
-      map.set(placed.store.id, (map.get(placed.store.id) ?? 0) + 1);
-    }
-    return map;
-  }, [state, now, nearIds]);
-  const pins = useMemo(
-    () =>
-      nearby(state, radiusKm).filter(({ store }) => scope === "all" || storeMine(state, store.id, store.name)),
-    [state, radiusKm, scope],
-  );
+  const pins = useMemo(() => {
+    const catalog = nearby(state, radiusKm)
+      .filter(({ store }) => scope === "all" || storeMineRadar(state, store.id, store.name))
+      .filter(({ store }) => scope !== "all" || placeCat === "all" || catalogPlaceCategory(store.category) === placeCat)
+      .map(({ store, km }) => ({
+        id: store.id,
+        name: store.name,
+        lat: store.lat,
+        lng: store.lng,
+        tone: store.tone,
+        km,
+        category: catalogPlaceCategory(store.category),
+        source: "catalog" as const,
+      }));
+    if (scope !== "all") return catalog;
+    const mapped = mergeRadarPlaces(
+      catalog.map((row) => ({ ...row, lat: row.lat ?? 0, lng: row.lng ?? 0 })),
+      mapPlaces.filter((place) => placeCat === "all" || place.category === placeCat),
+    );
+    return mapped;
+  }, [state, radiusKm, scope, placeCat, mapPlaces]);
   const [locating, setLocating] = useState(false);
   const [geoNote, setGeoNote] = useState<string | null>(null);
   const center = useMemo(() => mapCenter(state), [state]);
@@ -141,6 +152,17 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
     update((current) => (current.settings.radiusMeters > 0 ? current : setRadius(current, 10)));
   }, [state.settings.radiusMeters, update]);
   useEffect(() => {
+    if (scope !== "all") return;
+    if (!Number.isFinite(center.lat) || !Number.isFinite(center.lng)) return;
+    let stop = false;
+    void loadMapPlaces(center.lat, center.lng, radiusKm).then((places) => {
+      if (!stop) setMapPlaces(places);
+    });
+    return () => {
+      stop = true;
+    };
+  }, [scope, center.lat, center.lng, radiusKm]);
+  useEffect(() => {
     if (placeOpen) cityRef.current?.focus();
   }, [placeOpen]);
   const radiusLabel = formatRadius(radiusMetersOf(state.settings.radiusMeters), state.settings.distanceUnit, imperial);
@@ -155,28 +177,31 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.settings.country]);
 
-  function addDeal(productId: string, storeId: string | undefined, paid: number, regular: number) {
-    if (dealInCart(state, productId)) {
+  function addDeal(productId: string, storeId: string | undefined, paidMinor: number, regularMinor: number | null, storeName = "", unit = "") {
+    if (dealInCart(state, productId, storeId ?? "", storeName, unit)) {
       toast(t("deals.inCart"));
       return;
     }
     const product = state.products.find((entry) => entry.id === productId);
     const currency = state.settings.currency;
-    const paidMinor = Number.isFinite(paid) && paid > 0 ? Math.round(paid) : 0;
-    const regularMinor = Number.isFinite(regular) && regular > 0 ? Math.round(regular) : null;
-    const safePaid = paidMinor > 0 ? fromMinor(paidMinor, currency) : 0;
-    const safeRegular = regularMinor != null ? fromMinor(regularMinor, currency) : null;
+    const safePaidMinor = Number.isFinite(paidMinor) && paidMinor > 0 ? Math.round(paidMinor) : 0;
+    const safeRegularMinor = regularMinor != null && Number.isFinite(regularMinor) && regularMinor > 0 ? Math.round(regularMinor) : null;
+    const safePaid = safePaidMinor > 0 ? fromMinor(safePaidMinor, currency) : 0;
+    const safeRegular = safeRegularMinor != null ? fromMinor(safeRegularMinor, currency) : null;
+    const named = t(`item.${productId}`);
+    const customName = product ? undefined : (named !== `item.${productId}` ? named : undefined);
     update((current) =>
       addToList(current, {
         productId,
         catalogId: product?.catalogId,
+        customName,
         quantity: 1,
         paidUnit: safePaid,
         priceUnset: safePaid <= 0,
         regularUnit: safeRegular,
         storeId: storeId || undefined,
         reason: "discount",
-        unit: product?.unit,
+        unit: (unit as Unit) || product?.unit,
         categoryId: categoryForLine({ productId, catalogId: product?.catalogId }, product?.categoryId),
         skipIfPresent: true,
       }),
@@ -267,10 +292,16 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
         setPlaceOpen(true);
         return;
       }
+      const aligned = alignedPlace(state.settings.country, found.placeName, { lat: found.lat, lng: found.lng });
+      if (!Number.isFinite(aligned.lat) || !Number.isFinite(aligned.lng)) {
+        setGeoNote(t("deals.placeUnknown"));
+        setPlaceOpen(true);
+        return;
+      }
       const catalogPostal = citiesFor(state.settings.country).find((item) => item.city === found.placeName)?.postal || "";
       update((current) => rememberPlace(current, {
-        lat: found.lat,
-        lng: found.lng,
+        lat: aligned.lat,
+        lng: aligned.lng,
         accuracy: null,
         source: "manual",
         country: current.settings.country,
@@ -293,7 +324,7 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
   }
 
   return (
-    <div className={embedded ? "grid gap-3" : "mx-auto grid w-full gap-3 overflow-x-hidden px-4 pt-4 pb-32 sm:px-6 md:px-8"}>
+    <div className={embedded ? "grid gap-3 overflow-visible" : "mx-auto grid w-full gap-3 overflow-x-clip overflow-y-visible px-4 pt-4 pb-32 sm:px-6 md:px-8"}>
       <BrandMark />
       <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2">
         <button type="button" className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold whitespace-nowrap text-ink hover:brightness-95 active:brightness-90" onClick={leave}>
@@ -355,13 +386,21 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
       </div>
       <p className="text-sm leading-snug break-words text-pretty text-muted">{t("deals.how")}</p>
       <div className="grid grid-cols-2 items-stretch gap-2">
-        <button type="button" className={`${scope === "mine" ? chipOn : chipOff} h-full min-h-14 w-full px-2 text-sm! whitespace-normal`} aria-expanded={mapOpen && scope === "mine"} onClick={() => { setScope("mine"); syncShownPlace(); setPlaceOpen(false); setDealsView("map"); setMapOpen(true); }}>
+        <button type="button" className={`${scope === "mine" ? chipOn : chipOff} h-full min-h-14 w-full px-2 text-sm! whitespace-normal`} aria-expanded={mapOpen && scope === "mine"} onClick={() => { setScope("mine"); setPlaceCat("all"); syncShownPlace(); setPlaceOpen(false); setDealsView("map"); setMapOpen(true); }}>
           {t("deals.locations")}
         </button>
-        <button type="button" className={`${scope === "all" ? chipOn : chipOff} h-full min-h-14 w-full px-2 text-sm! whitespace-normal`} aria-expanded={mapOpen && scope === "all"} onClick={() => { setScope("all"); syncShownPlace(); setPlaceOpen(false); setDealsView("map"); setMapOpen(true); }}>
+        <button type="button" className={`${scope === "all" ? chipOn : chipOff} h-full min-h-14 w-full px-2 text-sm! whitespace-normal`} aria-expanded={mapOpen && scope === "all"} onClick={() => { setScope("all"); syncShownPlace(); setPlaceOpen(false); setDealsView(mapOpen ? "map" : "list"); }}>
           {t("deals.allNearby")}
         </button>
       </div>
+      {scope === "all" ? (
+        <div className="flex flex-wrap gap-1">
+          <button type="button" className={`${placeCat === "all" ? chipOn : chipOff} min-h-11 px-3 text-sm`} onClick={() => setPlaceCat("all")}>{t("common.all")}</button>
+          {RADAR_PLACE_CATS.map((cat) => (
+            <button key={cat} type="button" className={`${placeCat === cat ? chipOn : chipOff} min-h-11 px-3 text-sm`} onClick={() => setPlaceCat(cat)}>{t(`deals.place.${cat}`)}</button>
+          ))}
+        </div>
+      ) : null}
       <label className="grid gap-2 text-sm font-bold">
         <span className="break-words">{t("deals.radius", { distance: radiusLabel })}</span>
         <select
@@ -394,23 +433,26 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
             lng={center.lng}
             radiusKm={radiusKm}
             language={getLanguage()}
-            pins={pins.flatMap(({ store }) => {
-              if (store.lat == null || store.lng == null) return [];
+            pins={pins.flatMap((pin) => {
+              if (pin.lat == null || pin.lng == null) return [];
               return [{
-                id: store.id,
-                name: store.name,
-                lat: store.lat,
-                lng: store.lng,
-                tone: store.tone,
-                count: counts.get(store.id) ?? 0,
+                id: pin.id,
+                name: pin.name,
+                lat: pin.lat,
+                lng: pin.lng,
+                tone: pin.tone,
+                count: 0,
               }];
             })}
             selected={selected}
             onSelect={(id) => {
               setSelected(id);
               setFocusId(id);
-              const pin = pins.find(({ store }) => store.id === id)?.store;
-              if (pin) void openStoreRoute(state, { name: pin.name, lat: pin.lat ?? undefined, lng: pin.lng ?? undefined }, t("deals.routeNeedGps"));
+              const pin = pins.find((row) => row.id === id);
+              if (!pin) return;
+              void openStoreRoute(state, { name: pin.name, lat: pin.lat ?? undefined, lng: pin.lng ?? undefined }, t("deals.routeNeedGps"), t("deals.routeFromCity", { city: shownCity || pin.name })).then((fallback) => {
+                if (fallback) setRouteNote(t("deals.routeFromCity", { city: shownCity || pin.name }));
+              });
             }}
             onFallback={setMapDown}
           />
@@ -423,14 +465,19 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
         imperial={imperial}
         scope={scope}
         focusId={focusId}
+        mapPlaces={mapPlaces}
+        category={placeCat}
+        routeNote={routeNote}
+        onRouteNote={setRouteNote}
         onOpen={(id) => {
           if (id) setSelected(id);
         }}
+        onPool={setPoolCards}
         onAdd={(offer) => {
           const money = state.settings.currency;
-          const promo = convertMinor(offer.promoCents, offer.currency, money);
-          const regular = convertMinor(offer.regularCents, offer.currency, money);
-          addDeal(offer.productId, offer.storeId.startsWith("area:") ? undefined : offer.storeId, promo, regular);
+          const promo = convertMinor(Math.round(offer.promoCents), offer.currency, money);
+          const regular = convertMinor(Math.round(offer.regularCents), offer.currency, money);
+          addDeal(offer.productId, offer.storeId.startsWith("area:") ? undefined : offer.storeId, promo, regular, offer.storeName, offer.unit);
         }}
       />
     </div>

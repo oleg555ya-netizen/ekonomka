@@ -13,18 +13,16 @@ export function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
 }
 
-function scaleOf(currency?: CurrencyCode) {
-  return 10 ** (currency ? minorDigits(currency) : 2);
-}
-
 export function toCents(value: number, currency?: CurrencyCode) {
   if (!Number.isFinite(value)) return 0;
-  return Math.round(value * scaleOf(currency));
+  const digits = currency ? minorDigits(currency) : 2;
+  return Math.round(value * 10 ** digits);
 }
 
 export function fromCents(cents: number, currency?: CurrencyCode) {
   if (!Number.isFinite(cents)) return 0;
-  return Math.round(cents) / scaleOf(currency);
+  const digits = currency ? minorDigits(currency) : 2;
+  return Math.round(cents) / 10 ** digits;
 }
 
 export function round2(value: number, currency?: CurrencyCode) {

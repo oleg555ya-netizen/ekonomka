@@ -81,7 +81,7 @@ export function LanguagePicker({
         onClick={onToggle}
       >
         <Globe className="size-5 shrink-0" aria-hidden />
-        <span className="min-w-0 truncate">Language · {current?.native ?? "English"}</span>
+        <span className="min-w-0 truncate">{current?.native ?? "English"}</span>
         <span className="shrink-0" aria-hidden>
           {open ? "▴" : "▾"}
         </span>

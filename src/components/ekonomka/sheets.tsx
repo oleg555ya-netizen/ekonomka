@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Camera, CreditCard, Keyboard, ScanBarcode, ShoppingCart, Wallet } from "lucide-react";
+import { ArrowLeftRight, CalendarClock, Camera, Keyboard, Landmark, ScanBarcode, ShoppingCart } from "lucide-react";
 import { toast } from "sonner";
+import { inferUnit } from "@/lib/ekonomka/amount";
 import { CURRENCIES } from "@/lib/ekonomka/catalog";
 import { useCart } from "@/lib/ekonomka/context";
 import { budgetSnapshot, listItemName, productLabel, suggestPrice } from "@/lib/ekonomka/analytics";
@@ -28,6 +29,10 @@ import { CouponMatches } from "./coupons";
 import { PeriodPanel } from "./calendar";
 import { BarcodeSvg, displayCode } from "./barcode";
 import { useSheet, type PurchasePrefill } from "./sheet-context";
+import { QtyPill } from "./qty-pill";
+import { RecurringSheet } from "./recurring-sheet";
+import { DaySheet } from "./day-sheet";
+import { SpendPlanSheet } from "./spend-plan-sheet";
 import { SheetFrame, btnPrimary, btnSecondary, buzz, fieldClass, sheetPanel, toneClass } from "./ui";
 import { SubscriptionPanel } from "./subscription-panel";
 import { isPlannedReturn, matchQuickName } from "@/lib/ekonomka/quick-catalog";
@@ -83,6 +88,9 @@ export function Sheets() {
   if (sheet.id === "store") return <StoreSheet />;
   if (sheet.id === "checkout") return <CheckoutSheet />;
   if (sheet.id === "money") return <LedgerSheet />;
+  if (sheet.id === "bill") return <RecurringSheet date={sheet.date} />;
+  if (sheet.id === "day") return <DaySheet date={sheet.date} />;
+  if (sheet.id === "spend") return <SpendPlanSheet date={sheet.date} />;
   return <ProSheet />;
 }
 
@@ -94,15 +102,21 @@ function MenuSheet({ onClose }: { onClose: () => void }) {
     { label: t("sheet.scanBarcode"), icon: ScanBarcode, sheet: { id: "scan" as const } },
     { label: t("sheet.enterPurchase"), icon: Keyboard, sheet: { id: "purchase" as const } },
     { label: t("sheet.addLoyalty"), icon: Camera, sheet: { id: "loyalty" as const } },
-    { label: t("sheet.addBank"), icon: CreditCard, sheet: { id: "bank" as const } },
-    { label: t("money.title"), icon: Wallet, sheet: { id: "money" as const } },
+    { label: t("sheet.addBank"), icon: Landmark, sheet: { id: "bank" as const } },
+    { label: t("money.title"), icon: ArrowLeftRight, sheet: { id: "money" as const } },
+    { label: t("bill.add"), icon: CalendarClock, sheet: { id: "bill" as const } },
   ];
   return (
     <SheetFrame title={t("sheet.add")} onClose={onClose}>
-      <div className="grid gap-2">
+      <div className="grid gap-1.5">
         {actions.map((action) => (
-          <button key={action.label} type="button" className={btnSecondary} onClick={() => open(action.sheet)}>
-            <action.icon className="size-4" /> {action.label}
+          <button
+            key={action.label}
+            type="button"
+            className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-primary bg-primary-soft px-3 py-1.5 text-center text-sm font-bold leading-snug text-ink active:brightness-95"
+            onClick={() => open(action.sheet)}
+          >
+            <action.icon className="size-4 shrink-0" /> {action.label}
           </button>
         ))}
       </div>
@@ -116,6 +130,9 @@ function PlanSheet({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState("");
   const [price, setPrice] = useState("");
   const [categoryId, setCategoryId] = useState("groceries");
+  const [quantity, setQuantity] = useState(1);
+  const [unit, setUnit] = useState<Unit>("pcs");
+  const [unitTouched, setUnitTouched] = useState(false);
 
   function save(event: FormEvent) {
     event.preventDefault();
@@ -129,11 +146,11 @@ function PlanSheet({ onClose }: { onClose: () => void }) {
     update((current) =>
       addToList(current, {
         customName: title,
-        quantity: 1,
+        quantity,
         paidUnit: paid == null ? 0 : paid,
         priceUnset: paid == null,
         reason: "manual",
-        unit: "pcs",
+        unit: unitTouched ? unit : inferUnit(title),
         categoryId,
         categoryLabel: custom?.name,
       }),
@@ -145,7 +162,25 @@ function PlanSheet({ onClose }: { onClose: () => void }) {
   return (
     <SheetFrame title={t("sheet.toList")} onClose={onClose}>
       <form className="grid gap-3" onSubmit={save}>
-        <input className={fieldClass} placeholder={t("sheet.name")} value={name} onChange={(event) => setName(event.target.value)} />
+        <input
+          className={fieldClass}
+          placeholder={t("sheet.name")}
+          value={name}
+          onChange={(event) => {
+            const next = event.target.value;
+            setName(next);
+            if (!unitTouched) setUnit(inferUnit(next));
+          }}
+        />
+        <QtyPill
+          quantity={quantity}
+          unit={unit}
+          onChange={(next) => {
+            setQuantity(next.quantity);
+            if (next.unit !== unit) setUnitTouched(true);
+            setUnit(next.unit);
+          }}
+        />
         <input className={fieldClass} inputMode="decimal" placeholder={t("sheet.paid")} value={price} onChange={(event) => setPrice(event.target.value)} />
         <CategoryPicker value={categoryId} onChange={setCategoryId} />
         <button type="submit" className={btnPrimary}>{t("common.add")}</button>
@@ -341,25 +376,25 @@ function PurchaseSheet({ prefill }: { prefill?: PurchasePrefill }) {
                 patch(setLines, line.key, { categoryId: catalogCategory(quick.categoryId), unit: quick.unit, measure });
               }}
             />
-            <div className="grid grid-cols-3 gap-2">
-              <input className={fieldClass} inputMode="decimal" aria-label={t("sheet.qty")} value={line.quantity} onChange={(event) => patch(setLines, line.key, { quantity: event.target.value })} />
+            <QtyPill
+              quantity={Number(line.quantity.replace(",", ".")) || 1}
+              unit={line.unit}
+              onChange={(next) => {
+                const measure: Measure = next.unit === "kg" || next.unit === "g" || next.unit === "lb" || next.unit === "oz" ? "mass" : next.unit === "l" || next.unit === "ml" ? "volume" : "count";
+                patch(setLines, line.key, { quantity: String(next.quantity), unit: next.unit, measure });
+              }}
+            />
+            <div className="grid grid-cols-2 gap-2">
               <input className={fieldClass} inputMode="decimal" aria-label={t("sheet.pricePaid")} placeholder={t("sheet.paid")} value={line.paid} onChange={(event) => patch(setLines, line.key, { paid: event.target.value })} />
               <input className={fieldClass} inputMode="decimal" aria-label={t("sheet.regularPrice")} placeholder={t("sheet.regular")} value={line.regular} onChange={(event) => patch(setLines, line.key, { regular: event.target.value })} />
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               <select className={fieldClass} value={catalogCategory(line.categoryId)} onChange={(event) => patch(setLines, line.key, { categoryId: event.target.value })}>
                 {SPEND_IDS.map((id) => (
                   <option key={id} value={id}>{t(`cat.${id}`)}</option>
                 ))}
                 {(state.settings.customCategories ?? []).map((item) => (
                   <option key={item.id} value={item.id}>{item.name}</option>
-                ))}
-              </select>
-              <select className={fieldClass} value={line.unit} onChange={(event) => patch(setLines, line.key, { unit: event.target.value as Unit })}>
-                {(["pcs", "pack", "kg", "g", "l", "ml", "oz", "lb"] as Unit[]).map((unit) => (
-                  <option key={unit} value={unit}>
-                    {t(`unit.${unit}`)}
-                  </option>
                 ))}
               </select>
               <input className={fieldClass} inputMode="decimal" aria-label={t("sheet.pack")} value={line.volume} onChange={(event) => patch(setLines, line.key, { volume: event.target.value })} />

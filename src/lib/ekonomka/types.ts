@@ -63,6 +63,11 @@ export type SpendId =
   | "support"
   | "work";
 export type LedgerType = "INCOME" | "REFUND" | "EXPENSE";
+export type RecurringKind = "rent" | "utilities" | "loan" | "insurance" | "subscription" | "custom";
+export type RecurringInterval = "once" | "monthly" | "quarterly" | "yearly" | "custom_days" | "custom";
+export type RecurringCustomMode = "days" | "range";
+export type RecurringStatus = "active" | "paused" | "archived";
+export type RecurringFactStatus = "paid" | "skipped" | "postponed";
 
 export const CORE_SPEND: SpendId[] = ["groceries", "household", "pets", "beauty", "health", "transport", "utilities", "subscriptions", "clothing", "personal"];
 export const MORE_SPEND: SpendId[] = ["sport", "kids", "electronics", "dining", "coffee", "leisure", "gifts", "travel", "garden", "repair", "finance", "debt", "savings", "support", "work"];
@@ -319,6 +324,67 @@ export type AppState = {
   bankCards: BankCard[];
   ledger: LedgerEntry[];
   coupons: Coupon[];
+  recurringPayments: RecurringPayment[];
+  recurringFacts: RecurringFact[];
+  billCategories: BillCategory[];
+  plannedSpends: PlannedSpend[];
+};
+
+export type BillCategory = {
+  id: string;
+  name: string;
+  hidden: boolean;
+};
+
+export type PlannedSpendStatus = "planned" | "paid";
+
+export type PlannedSpend = {
+  id: string;
+  title: string;
+  amountMinor: number;
+  currency: CurrencyCode;
+  dateKey: string;
+  status: PlannedSpendStatus;
+  paidAmountMinor: number | null;
+  paidAt: string | null;
+  createdAt: string;
+};
+
+export type RecurringPayment = {
+  id: string;
+  title: string;
+  kind: RecurringKind;
+  amountMinor: number;
+  isVariableAmount: boolean;
+  /** Optional forecast for a variable bill. Never treated as a paid fact. */
+  estimateMinor: number | null;
+  currency: CurrencyCode;
+  interval: RecurringInterval;
+  dayOfMonth: number;
+  anchorDate: string;
+  intervalDays: number;
+  customMode: RecurringCustomMode | null;
+  customKindId: string | null;
+  kindLabel: string | null;
+  walletCardId: string | null;
+  bankId: string | null;
+  remindDaysBefore: number;
+  checkBeforeCharge: boolean;
+  remainingPayments: number | null;
+  endDate: string | null;
+  status: RecurringStatus;
+  createdAt: string;
+};
+
+export type RecurringFact = {
+  id: string;
+  paymentId: string;
+  periodKey: string;
+  amountMinor: number;
+  currency: CurrencyCode;
+  paidAt: string;
+  status: RecurringFactStatus;
+  postponedTo: string | null;
 };
 
 export type Forecast = {

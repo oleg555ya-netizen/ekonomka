@@ -199,6 +199,10 @@ export function buildSeed(options: SeedOptions = {}): AppState {
     bankCards: banks,
     ledger: [],
     coupons: [],
+    recurringPayments: [],
+    recurringFacts: [],
+    billCategories: [],
+    plannedSpends: [],
   };
   return state;
 }

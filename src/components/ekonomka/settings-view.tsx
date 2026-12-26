@@ -56,12 +56,16 @@ export function SettingsView() {
   const { open } = useSheet();
   const { user } = useCurrentUserState();
   const [confirm, setConfirm] = useState<"none" | "reset" | "wipe">("none");
-  const [name, setName] = useState(state.settings.householdName);
+  const t = useT();
+  const householdLabel = !state.settings.householdName || state.settings.householdName === "My household" ? t("set.householdDefault") : state.settings.householdName;
+  const [name, setName] = useState(householdLabel);
   const [houseCode, setHouseCode] = useState("");
   const [joinCode, setJoinCode] = useState("");
   const [policyOpen, setPolicyOpen] = useState(false);
   const [consentOpen, setConsentOpen] = useState(false);
-  const t = useT();
+  useEffect(() => {
+    setName(householdLabel);
+  }, [householdLabel]);
 
   function exportJson() {
     const payload = { ...state, deals: activeDeals(state, Date.now()) };
@@ -81,21 +85,21 @@ export function SettingsView() {
   }
 
   return (
-    <main className="mx-auto grid w-full gap-4 overflow-x-hidden px-4 pt-4 pb-32 sm:px-6 md:px-8 lg:grid-cols-2">
+    <main className="mx-auto grid w-full min-w-0 max-w-full gap-4 overflow-x-hidden px-4 pt-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:px-6 md:px-8 lg:grid-cols-2">
       <BackButton fallback="/" label={t("common.back")} className="lg:col-span-2" />
       <PageHeader className="lg:col-span-2" kicker="Ekonomka" title={t("set.title")} />
-      <section className="rounded-card bg-card p-4 shadow-card">
-        <p className="text-sm text-muted">{t("set.householdHint")}</p>
+      <section className="min-w-0 rounded-card bg-card p-4 shadow-card">
+        <p className="text-sm break-words text-muted">{t("set.householdHint")}</p>
         <form
-          className="mt-3 flex gap-2"
+          className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]"
           onSubmit={(event) => {
             event.preventDefault();
             update((current) => setHouseholdName(current, name));
             toast(t("set.savedName"));
           }}
         >
-          <input className="h-12 min-w-0 flex-1 rounded-2xl border border-line bg-paper px-3" value={name} onChange={(event) => setName(event.target.value)} />
-          <button type="submit" className="h-12 rounded-full bg-primary px-4 font-bold text-paper">
+          <input className="h-12 w-full min-w-0 rounded-2xl border border-line bg-paper px-3" value={name} onChange={(event) => setName(event.target.value)} />
+          <button type="submit" className="h-12 w-full rounded-full bg-primary px-4 font-bold text-paper sm:w-auto">
             {t("common.save")}
           </button>
         </form>
@@ -119,7 +123,7 @@ export function SettingsView() {
         </button>
         {houseCode ? <p className="mt-2 text-sm font-bold break-all">{t("set.codeLabel", { code: houseCode })}</p> : null}
         <form
-          className="mt-2 flex gap-2"
+          className="mt-2 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]"
           onSubmit={(event) => {
             event.preventDefault();
             if (!user || user.isDevFallback) {
@@ -140,20 +144,20 @@ export function SettingsView() {
           }}
         >
           <input
-            className="h-12 min-w-0 flex-1 rounded-2xl border border-line bg-paper px-3"
+            className="h-12 w-full min-w-0 rounded-2xl border border-line bg-paper px-3"
             value={joinCode}
             placeholder={t("set.joinPlace")}
             autoCapitalize="characters"
             onChange={(event) => setJoinCode(event.target.value)}
           />
-          <button type="submit" className="h-12 shrink-0 rounded-full bg-primary px-4 font-bold text-paper">
+          <button type="submit" className="h-12 w-full rounded-full bg-primary px-4 font-bold text-paper sm:w-auto">
             {t("set.joinBtn")}
           </button>
         </form>
       </section>
-      <section className="grid gap-2" ref={languageRoot}>
+      <section className="grid min-w-0 gap-2" ref={languageRoot}>
         <h2 className="font-display text-2xl">{t("set.language")}</h2>
-        <p className="text-sm text-muted">{t("set.languageHint")}</p>
+        <p className="text-sm break-words text-muted">{t("set.languageHint")}</p>
         <LanguagePicker
           id="settings-languages"
           open={languageOpen}
@@ -165,8 +169,8 @@ export function SettingsView() {
           }}
         />
       </section>
-      <section className="grid gap-2">
-        <h2 className="font-display text-2xl">{t("set.regionTitle")}</h2>
+      <section className="grid min-w-0 gap-2">
+        <h2 className="font-display text-2xl break-words">{t("set.regionTitle")}</h2>
         <p className="text-sm">
           {t(`region.${state.settings.region}`)} · {t(`country.${state.settings.country}`)} · {state.settings.placeName}
         </p>

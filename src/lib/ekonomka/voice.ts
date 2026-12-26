@@ -8,6 +8,8 @@ export type VoiceDraft = {
   item: string;
 };
 
+export type DictationFail = "denied" | "unsupported" | "insecure" | "failed";
+
 const CATEGORY_WORDS: Partial<Record<SpendId, string[]>> = {
   groceries: ["grocery", "groceries", "food", "продукт", "їжа", "еда", "lebensmittel", "spożyw", "courses", "comida", "spesa", "potravin", "boodschappen"],
   utilities: ["utility", "utilities", "rent", "electric", "комун", "жкх", "nebenkosten", "rachunk", "factures", "servicios", "utenze", "služb", "energie"],
@@ -37,13 +39,22 @@ export function parseVoice(text: string): VoiceDraft {
   return { kind, amount: Number.isFinite(amount ?? NaN) ? amount : null, categoryId, note: text.trim(), item: item || text.trim() };
 }
 
-export function listenOnce(lang: string, onText: (text: string) => void, onEnd: () => void) {
+function speechCtor() {
   if (typeof window === "undefined") return null;
   const speech = window as Window & {
     SpeechRecognition?: new () => SpeechSession;
     webkitSpeechRecognition?: new () => SpeechSession;
   };
-  const Ctor = speech.SpeechRecognition ?? speech.webkitSpeechRecognition;
+  return speech.SpeechRecognition ?? speech.webkitSpeechRecognition ?? null;
+}
+
+function failReason(error?: string): DictationFail {
+  if (error === "not-allowed" || error === "service-not-allowed") return "denied";
+  return "failed";
+}
+
+export function listenOnce(lang: string, onText: (text: string) => void, onEnd: () => void) {
+  const Ctor = speechCtor();
   if (!Ctor) return null;
   const session = new Ctor();
   session.lang = lang;
@@ -64,6 +75,49 @@ export function listenOnce(lang: string, onText: (text: string) => void, onEnd: 
   return session;
 }
 
+export function startDictation(
+  lang: string,
+  onText: (text: string) => void,
+  onEnd: () => void,
+  onFail: (reason: DictationFail) => void,
+) {
+  if (typeof window === "undefined") {
+    onFail("unsupported");
+    return null;
+  }
+  if (window.isSecureContext === false) {
+    onFail("insecure");
+    return null;
+  }
+  const Ctor = speechCtor();
+  if (!Ctor) {
+    onFail("unsupported");
+    return null;
+  }
+  const session = new Ctor();
+  session.lang = lang;
+  session.interimResults = false;
+  session.continuous = false;
+  session.onresult = (event) => {
+    const text = event.results[0]?.[0]?.transcript ?? "";
+    if (text) onText(text);
+  };
+  session.onerror = (event) => {
+    const error = event && typeof event === "object" && "error" in event ? String((event as { error?: string }).error ?? "") : "";
+    if (error !== "aborted") onFail(failReason(error));
+    onEnd();
+  };
+  session.onend = () => onEnd();
+  try {
+    session.start();
+  } catch {
+    onFail("failed");
+    onEnd();
+    return null;
+  }
+  return session;
+}
+
 type SpeechSession = {
   lang: string;
   interimResults: boolean;
@@ -71,6 +125,6 @@ type SpeechSession = {
   start: () => void;
   stop: () => void;
   onresult: (event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-  onerror: () => void;
+  onerror: (event?: { error?: string }) => void;
   onend: () => void;
 };

@@ -135,6 +135,43 @@
   .tap:disabled {
     opacity: 0.55;
   }
+  .unit-switch {
+    display: inline-flex;
+    min-height: 2rem;
+    max-width: 100%;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    gap: 0.15rem;
+    border: 1px solid #8fb8b4;
+    border-radius: 9999px;
+    background: var(--color-primary-soft);
+    padding: 0.2rem 0.5rem;
+    color: var(--color-ink);
+    font-size: 0.875rem;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+    box-shadow: 0 0 0 1px rgba(22, 50, 79, 0.04);
+  }
+  .unit-switch:hover {
+    border-color: var(--color-primary);
+    background: color-mix(in srgb, var(--color-primary-soft) 72%, var(--color-primary));
+  }
+  .unit-switch:active {
+    transform: translateY(1px);
+    border-color: var(--color-primary);
+    background: color-mix(in srgb, var(--color-primary-soft) 55%, var(--color-primary));
+  }
+  .unit-switch:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+  .unit-switch[aria-expanded="true"] {
+    border-color: var(--color-primary);
+    background: var(--color-primary);
+    color: var(--color-paper);
+  }
   button.h-9,
   a.h-9,
   button.h-10,

@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+import { register } from "node:module";
+import test from "node:test";
+
+register(
+  `data:text/javascript,${encodeURIComponent(`
+    export async function resolve(specifier, context, nextResolve) {
+      try {
+        return await nextResolve(specifier, context);
+      } catch (error) {
+        if (specifier.startsWith(".") && !/\\.[cm]?[jt]sx?$/.test(specifier)) {
+          return nextResolve(specifier + ".ts", context);
+        }
+        throw error;
+      }
+    }
+  `)}`,
+  import.meta.url,
+);
+
+const seed = await import("../src/lib/ekonomka/seed.ts");
+const analytics = await import("../src/lib/ekonomka/analytics.ts");
+const mutate = await import("../src/lib/ekonomka/mutate.ts");
+const money = await import("../src/lib/ekonomka/money.ts");
+
+function freeMinor(state) {
+  return money.toMinor(analytics.budgetSnapshot(state, Date.now()).available, state.settings.currency);
+}
+
+function spentMinor(state) {
+  return money.toMinor(analytics.budgetSnapshot(state, Date.now()).spent, state.settings.currency);
+}
+
+function blank() {
+  const state = seed.blankState();
+  return { ...state, receipts: [], list: [], ledger: [], recurringPayments: [], recurringFacts: [], plannedSpends: [] };
+}
+
+function addBill(state, amountMinor, variable = false) {
+  const today = money.dayKey(new Date());
+  return mutate.addRecurringPayment(state, {
+    title: variable ? "Utilities" : "Rent",
+    kind: variable ? "utilities" : "rent",
+    amountMinor,
+    isVariableAmount: variable,
+    currency: state.settings.currency,
+    interval: "monthly",
+    dayOfMonth: new Date().getDate(),
+    anchorDate: today,
+    intervalDays: 30,
+    walletCardId: null,
+    bankId: null,
+    remindDaysBefore: 3,
+    checkBeforeCharge: false,
+    remainingPayments: null,
+    endDate: null,
+    status: "active",
+  });
+}
+
+test("equal plan to fact keeps free and does not touch cart or receipts", () => {
+  let state = blank();
+  const before = freeMinor(state);
+  state = addBill(state, 10000);
+  const planned = freeMinor(state);
+  assert.equal(planned, before - 10000);
+  assert.equal(spentMinor(state), 0);
+  const payment = state.recurringPayments[0];
+  const periodKey = payment.anchorDate;
+  const receipts = state.receipts.length;
+  const list = state.list.length;
+  state = mutate.markRecurringPaid(state, payment.id, periodKey, payment.amountMinor);
+  assert.equal(freeMinor(state), planned);
+  assert.equal(spentMinor(state), 10000);
+  state = mutate.markRecurringPaid(state, payment.id, periodKey, payment.amountMinor);
+  assert.equal(freeMinor(state), planned);
+  assert.equal(spentMinor(state), 10000);
+  assert.equal(state.receipts.length, receipts);
+  assert.equal(state.list.length, list);
+  state = mutate.unmarkRecurringPaid(state, payment.id, periodKey);
+  assert.equal(freeMinor(state), planned);
+  assert.equal(spentMinor(state), 0);
+});
+
+test("variable fact minus plan adjusts free", () => {
+  let state = blank();
+  state = addBill(state, 0, true);
+  const planned = freeMinor(state);
+  const payment = state.recurringPayments[0];
+  state = mutate.markRecurringPaid(state, payment.id, payment.anchorDate, 8250);
+  assert.equal(freeMinor(state), planned - 8250);
+  assert.equal(spentMinor(state), 8250);
+  state = mutate.unmarkRecurringPaid(state, payment.id, payment.anchorDate);
+  assert.equal(freeMinor(state), planned);
+});
+
+test("planned spend pay and undo stay in minor units after HUF conversion", () => {
+  let state = blank();
+  const today = money.dayKey(new Date());
+  state = mutate.addPlannedSpend(state, {
+    title: "Pharmacy",
+    amountMinor: 840,
+    currency: state.settings.currency,
+    dateKey: today,
+  });
+  const planned = freeMinor(state);
+  const spend = state.plannedSpends[0];
+  state = mutate.markPlannedSpendPaid(state, spend.id);
+  assert.equal(freeMinor(state), planned);
+  state = mutate.markPlannedSpendPaid(state, spend.id);
+  assert.equal(freeMinor(state), planned);
+  state = mutate.convertCurrency(state, "HUF", true);
+  assert.equal(money.minorDigits("HUF"), 0);
+  assert.equal(Number.isInteger(state.plannedSpends[0].paidAmountMinor), true);
+  assert.equal(Number.isInteger(freeMinor(state)), true);
+  state = mutate.unmarkPlannedSpendPaid(state, state.plannedSpends[0].id);
+  assert.equal(state.plannedSpends[0].status, "planned");
+});

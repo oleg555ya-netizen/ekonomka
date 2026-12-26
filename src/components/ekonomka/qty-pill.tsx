@@ -1,0 +1,162 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { ChevronDown } from "lucide-react";
+import { bumpQty, QTY_UNITS } from "@/lib/ekonomka/amount";
+import { activeLocale, useT } from "@/lib/ekonomka/i18n";
+import type { Unit } from "@/lib/ekonomka/types";
+
+export function shownQty(value: number) {
+  if (!Number.isFinite(value) || value <= 0) return "1";
+  const rounded = Math.round(value * 1000) / 1000;
+  return rounded.toLocaleString(activeLocale(), { maximumFractionDigits: 3 });
+}
+
+function unitsFor(unit: Unit) {
+  return QTY_UNITS.includes(unit) ? QTY_UNITS : [unit, ...QTY_UNITS];
+}
+
+export function UnitPick({
+  unit,
+  onChange,
+}: {
+  unit: Unit;
+  onChange: (unit: Unit) => void;
+}) {
+  const t = useT();
+  const root = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top?: number; bottom?: number; left: number; maxH: number } | null>(null);
+  const safeUnit = unit || "pcs";
+  const units = unitsFor(safeUnit);
+
+  function placeMenu() {
+    const el = root.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const width = Math.min(176, window.innerWidth - 16);
+    const left = Math.min(Math.max(8, rect.left), window.innerWidth - width - 8);
+    const gap = 4;
+    const spaceBelow = window.innerHeight - rect.bottom - gap - 8;
+    const spaceAbove = rect.top - gap - 8;
+    const up = spaceBelow < 196 && spaceAbove > spaceBelow;
+    const maxH = Math.max(132, up ? spaceAbove : spaceBelow);
+    setPos(up
+      ? { bottom: window.innerHeight - rect.top + gap, left, maxH }
+      : { top: rect.bottom + gap, left, maxH });
+  }
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setPos(null);
+      return;
+    }
+    placeMenu();
+    function onWin() {
+      placeMenu();
+    }
+    window.addEventListener("resize", onWin);
+    window.addEventListener("scroll", onWin, true);
+    return () => {
+      window.removeEventListener("resize", onWin);
+      window.removeEventListener("scroll", onWin, true);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointer(event: PointerEvent) {
+      const target = event.target as Node;
+      if (root.current?.contains(target) || menu.current?.contains(target)) return;
+      setOpen(false);
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div ref={root} className="relative inline-flex min-w-0" data-unit-menu={open ? "" : undefined}>
+      <button
+        type="button"
+        className="unit-switch"
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-label={`${t("list.changeUnit")}: ${t(`unit.${safeUnit}`)}`}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span>{t(`unit.${safeUnit}`)}</span>
+        <ChevronDown className="size-3.5 shrink-0" aria-hidden />
+      </button>
+      {open && pos ? createPortal(
+        <div
+          ref={menu}
+          className="fixed z-[80] grid w-44 max-w-[calc(100vw-2rem)] grid-cols-2 gap-1 overflow-y-auto rounded-2xl border border-line bg-card p-2 shadow-card"
+          style={{ top: pos.top, bottom: pos.bottom, left: pos.left, maxHeight: pos.maxH }}
+          role="listbox"
+          aria-label={t("list.changeUnit")}
+        >
+          {units.map((item) => (
+            <button
+              key={item}
+              type="button"
+              role="option"
+              aria-selected={item === safeUnit}
+              className={`min-h-11 rounded-full border px-2 text-xs font-bold ${item === safeUnit ? "border-primary bg-primary text-paper" : "border-line bg-paper text-ink"}`}
+              onClick={() => {
+                onChange(item);
+                setOpen(false);
+              }}
+            >
+              {t(`unit.${item}`)}
+            </button>
+          ))}
+        </div>,
+        document.body,
+      ) : null}
+    </div>
+  );
+}
+
+export function QtyPill({
+  quantity,
+  unit,
+  onChange,
+}: {
+  quantity: number;
+  unit: Unit;
+  onChange: (next: { quantity: number; unit: Unit }) => void;
+}) {
+  const t = useT();
+  const safeQty = Number.isFinite(quantity) && quantity > 0 ? quantity : 1;
+  const safeUnit = unit || "pcs";
+
+  return (
+    <div className="relative inline-flex h-11 min-w-0 max-w-full shrink items-center rounded-full border border-line bg-paper">
+      <button
+        type="button"
+        className="grid size-11 shrink-0 place-items-center text-lg font-bold"
+        aria-label={t("list.qty")}
+        onClick={() => onChange({ quantity: bumpQty(safeQty, safeUnit, -1), unit: safeUnit })}
+      >
+        −
+      </button>
+      <span className="min-w-5 shrink-0 px-0.5 text-center text-sm font-bold tabular-nums">{shownQty(safeQty)}</span>
+      <UnitPick unit={safeUnit} onChange={(next) => onChange({ quantity: safeQty, unit: next })} />
+      <button
+        type="button"
+        className="grid size-11 shrink-0 place-items-center text-lg font-bold"
+        aria-label={t("list.qty")}
+        onClick={() => onChange({ quantity: bumpQty(safeQty, safeUnit, 1), unit: safeUnit })}
+      >
+        +
+      </button>
+    </div>
+  );
+}

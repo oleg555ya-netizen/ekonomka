@@ -35,13 +35,13 @@ export function AccountChip() {
   if (!user || user.isDevFallback) {
     return (
       <div className="flex max-w-full flex-wrap items-center justify-end gap-2">
-        <span className="inline-flex h-11 items-center gap-1.5 rounded-full border border-line bg-card pr-3 pl-1 text-sm font-bold">
-          <span className="grid size-9 place-items-center rounded-full bg-line">
+        <span className="inline-flex h-11 items-center gap-1.5 rounded-full bg-line/70 pr-3 pl-1 text-sm font-bold text-muted">
+          <span className="grid size-9 place-items-center rounded-full bg-card">
             <User className="size-4" />
           </span>
           {t("account.guest")}
         </span>
-        <Link to="/login" className="tap">{t("login.in")}</Link>
+        <Link to="/login" className="inline-flex h-11 items-center justify-center rounded-full bg-primary px-4 text-sm font-bold text-paper">{t("login.in")}</Link>
       </div>
     );
   }

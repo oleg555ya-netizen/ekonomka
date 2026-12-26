@@ -2,17 +2,18 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { hasChosenStores, mapCenter, nearby, storeMine } from "@/lib/ekonomka/analytics";
+import { hasChosenStores, mapCenter, nearby, storeFromReceipts, storeMineRadar } from "@/lib/ekonomka/analytics";
 import { areaKey, chainKey, nearestByChain } from "@/lib/ekonomka/catalog";
-import { catalogOffers, dealInCart, offersFromPool, publicDeal, publishable, type PublicDeal, type RadarOffer } from "@/lib/ekonomka/deal-cards";
+import { catalogOffers, dealInCart, publishable, RADAR_POOL_KEY, readRadarPool, visibleRadarOffers, type PublicDeal, type RadarOffer } from "@/lib/ekonomka/deal-cards";
 import { loadAreaDeals, shareAreaDeals } from "@/lib/ekonomka/deal-pool";
 import { requestDeviceLocation } from "@/lib/ekonomka/geo";
 import { getLanguage, useT } from "@/lib/ekonomka/i18n";
 import { radiusMetersOf } from "@/lib/ekonomka/upgrade";
 import { convertMinor, formatDistance, formatMoney, formatRadius, fromMinor, prefersMetricDistance } from "@/lib/ekonomka/money";
+import { catalogPlaceCategory, mergeRadarPlaces, type RadarPlace, type RadarPlaceCat } from "@/lib/ekonomka/radar-places";
 import type { AppState } from "@/lib/ekonomka/types";
 
-const CACHE_KEY = "ekonomka.radar-pool.v1";
+const CACHE_KEY = RADAR_POOL_KEY;
 const HIDDEN_KEY = "ekonomka.radar-hidden.v1";
 
 function readHidden(): string[] {
@@ -42,24 +43,9 @@ function readCache(country: string): CacheFile | null {
     const raw = localStorage.getItem(CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as CacheFile;
-    if (parsed.country !== country || !Array.isArray(parsed.cards)) return null;
-    const cards = parsed.cards.flatMap((card) => {
-      const clean = publicDeal({
-        country: card.country,
-        lat: card.areaLat,
-        lng: card.areaLng,
-        storeName: card.storeName,
-        productId: card.productId,
-        promoCents: card.promoCents,
-        regularCents: card.regularCents,
-        currency: card.currency,
-        updatedAt: card.updatedAt,
-        unit: card.unit,
-        validUntil: card.validUntil,
-      });
-      return clean ? [clean] : [];
-    });
-    return { ...parsed, cards };
+    const cards = readRadarPool(country);
+    if (parsed.country !== country || !cards.length) return null;
+    return { at: parsed.at, country, cards };
   } catch {
     return null;
   }
@@ -77,26 +63,29 @@ function pointText(lat: number, lng: number) {
   return `${lat},${lng}`;
 }
 
-export async function openStoreRoute(state: AppState, store: { name: string; lat?: number; lng?: number }, needGps: string) {
+export async function openStoreRoute(state: AppState, store: { name: string; lat?: number; lng?: number }, needGps: string, fromCity = "") {
   const place = mapCenter(state);
   const located = await requestDeviceLocation();
   const fix = state.settings.lastFix;
-  const origin = located.ok
+  const gps = located.ok
     ? pointText(located.fix.lat, located.fix.lng)
     : fix?.source === "gps" && Number.isFinite(fix.lat) && Number.isFinite(fix.lng)
       ? pointText(fix.lat, fix.lng)
       : "";
+  const cityOrigin = Number.isFinite(place.lat) && Number.isFinite(place.lng) ? pointText(place.lat, place.lng) : "";
+  const origin = gps || cityOrigin;
   const destination = store.lat != null && store.lng != null && Number.isFinite(store.lat) && Number.isFinite(store.lng)
     ? pointText(store.lat, store.lng)
     : [store.name, place.city].filter(Boolean).join(", ");
-  if (!destination) return;
-  if (!origin) toast(needGps);
+  if (!destination) return false;
+  if (!gps) toast(fromCity || needGps);
   const url = new URL("https://www.google.com/maps/dir/");
   url.searchParams.set("api", "1");
   if (origin) url.searchParams.set("origin", origin);
   url.searchParams.set("destination", destination);
   url.searchParams.set("travelmode", "driving");
   window.open(url.toString(), "_blank", "noopener,noreferrer");
+  return !gps;
 }
 
 export function RadarStores({
@@ -107,6 +96,11 @@ export function RadarStores({
   onAdd,
   focusId,
   onOpen,
+  onPool,
+  mapPlaces = [],
+  category = "all",
+  routeNote = "",
+  onRouteNote,
 }: {
   state: AppState;
   now: number;
@@ -115,6 +109,11 @@ export function RadarStores({
   onAdd: (offer: RadarOffer) => void;
   focusId?: string | null;
   onOpen?: (id: string | null) => void;
+  onPool?: (cards: PublicDeal[]) => void;
+  mapPlaces?: RadarPlace[];
+  category?: "all" | RadarPlaceCat;
+  routeNote?: string;
+  onRouteNote?: (note: string) => void;
 }) {
   const t = useT();
   const local = useMemo(() => catalogOffers(state, now), [state, now]);
@@ -141,6 +140,7 @@ export function RadarStores({
     const cached = readCache(country);
     if (cached) {
       setPool(cached.cards);
+      onPool?.(cached.cards);
       setStatus("cache");
       setFreshAt(cached.at);
     }
@@ -159,6 +159,7 @@ export function RadarStores({
       if (stop) return;
       if (loaded.ok) {
         setPool(loaded.cards);
+        onPool?.(loaded.cards);
         const at = new Date().toISOString();
         setFreshAt(at);
         setStatus("area");
@@ -185,19 +186,22 @@ export function RadarStores({
     };
   }, [country, place.lat, place.lng, place.city, radiusKm, local, state.settings.currency, chosenKey]);
 
-  const offers = useMemo(() => {
-    const regional = offersFromPool(state, pool, []);
-    const source = regional.length ? regional : status === "catalog" || status === "fail" ? local : [];
-    const scoped = source.filter((offer) => offer.km <= radiusKm + 0.05 && (scope === "all" || storeMine(state, offer.storeId, offer.storeName)));
-    const matched = scoped.filter((offer) => offer.currency === state.settings.currency);
-    return matched.length ? matched : scoped;
-  }, [state, pool, local, radiusKm, scope, status]);
+  const offers = useMemo(() => visibleRadarOffers(state, now, pool, scope), [state, now, pool, scope]);
   const currencyFallback = offers.length > 0 && offers.every((offer) => offer.currency !== state.settings.currency);
   const hidden = useMemo(() => new Set(hiddenIds), [hiddenIds]);
   const openOffers = useMemo(
-    () => offers.filter((offer) => !dealInCart(state, offer.productId) && !hidden.has(offer.id)).sort((a, b) => a.km - b.km || a.productId.localeCompare(b.productId)),
+    () => offers.filter((offer) => !dealInCart(state, offer.productId, offer.storeId, offer.storeName, offer.unit) && !hidden.has(offer.id)).sort((a, b) => a.km - b.km || a.productId.localeCompare(b.productId)),
     [offers, state, hidden],
   );
+  useEffect(() => {
+    const live = new Set(offers.map((offer) => offer.id));
+    setHiddenIds((current) => {
+      const next = current.filter((id) => live.has(id));
+      if (next.length === current.length) return current;
+      writeHidden(next);
+      return next;
+    });
+  }, [offers, country, radiusKm, scope, place.city, place.lat, place.lng]);
   const hideOffer = (id: string) => {
     if (!id || hidden.has(id)) return;
     const next = [...hiddenIds, id];
@@ -207,21 +211,34 @@ export function RadarStores({
 
   const stores = useMemo(() => {
     const rows = nearby(state, radiusKm)
-      .filter(({ store }) => scope === "all" || storeMine(state, store.id, store.name))
+      .filter(({ store }) => scope === "all" || storeMineRadar(state, store.id, store.name))
+      .filter(({ store }) => scope !== "all" || category === "all" || catalogPlaceCategory(store.category) === category)
       .map(({ store, km }) => {
         const dir = areaKey(store.address);
-        return { id: store.id, name: store.name, area: dir ? t(`deals.dir.${dir}`) : "", km, lat: store.lat, lng: store.lng };
+        return { id: store.id, name: store.name, area: dir ? t(`deals.dir.${dir}`) : "", km, lat: store.lat, lng: store.lng, category: catalogPlaceCategory(store.category) };
       });
     const known = new Set(rows.map((row) => chainKey(row.name)));
     const extra = offers.flatMap((offer) => {
       const key = chainKey(offer.storeName);
       if (!key || known.has(key) || offer.km > radiusKm + 0.05) return [];
-      if (scope !== "all" && !storeMine(state, offer.storeId, offer.storeName)) return [];
+      if (scope !== "all" && !storeMineRadar(state, offer.storeId, offer.storeName)) return [];
+      if (scope === "all" && category !== "all" && category !== "grocery") return [];
       known.add(key);
-      return [{ id: offer.storeId, name: offer.storeName, area: "", km: offer.km, lat: offer.lat, lng: offer.lng }];
+      return [{ id: offer.storeId, name: offer.storeName, area: "", km: offer.km, lat: offer.lat, lng: offer.lng, category: "grocery" as const }];
     });
-    return nearestByChain([...rows, ...extra], (row) => row.name);
-  }, [offers, radiusKm, scope, state, t]);
+    const mapped = scope === "all"
+      ? mergeRadarPlaces(
+          [],
+          mapPlaces.filter((place) => category === "all" || place.category === category),
+        ).flatMap((place) => {
+          const key = chainKey(place.name);
+          if (key && known.has(key)) return [];
+          if (key) known.add(key);
+          return [{ id: place.id, name: place.name, area: "", km: place.km, lat: place.lat, lng: place.lng, category: place.category }];
+        })
+      : [];
+    return nearestByChain([...rows, ...extra, ...mapped], (row) => row.name);
+  }, [offers, radiusKm, scope, state, t, mapPlaces, category]);
 
   useEffect(() => {
     if (!focusId) return;
@@ -248,7 +265,7 @@ export function RadarStores({
         : t("deals.freshCatalog");
 
   const radiusText = formatRadius(radiusMetersOf(state.settings.radiusMeters), state.settings.distanceUnit, !prefersMetricDistance(state.settings));
-  const inCartCount = offers.filter((offer) => dealInCart(state, offer.productId)).length;
+  const inCartCount = offers.filter((offer) => dealInCart(state, offer.productId, offer.storeId, offer.storeName, offer.unit)).length;
   const dealEmpty = status === "loading" && !offers.length
     ? t("deals.loading")
     : status === "fail" && !offers.length
@@ -261,7 +278,7 @@ export function RadarStores({
 
   return (
     <div className="grid gap-3">
-      {scope === "mine" && !hasChosenStores(state) && !stores.length ? (
+      {scope === "mine" && !hasChosenStores(state) && !state.receipts.some((receipt) => storeFromReceipts(state, receipt.storeId)) && !stores.length ? (
         <div className="grid gap-2">
           <p className="text-sm text-muted">{t("deals.noChosenStores")}</p>
           <Link to="/settings" className="inline-flex min-h-11 w-fit items-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink">
@@ -269,22 +286,32 @@ export function RadarStores({
           </Link>
         </div>
       ) : stores.length ? (
-        <ul ref={listRef} className="grid gap-2">
+        <ul ref={listRef} className="grid gap-2 overflow-visible pt-1 pb-1">
           {stores.map((group) => {
             const storeLabel = group.area ? `${group.name} · ${group.area}` : group.name;
             return (
-              <li key={group.id} data-store={group.id}>
-                <button type="button" className="flex w-full items-center gap-2 rounded-card bg-card px-3 py-3 text-left shadow-card" onClick={() => void openStoreRoute(state, { name: storeLabel, lat: group.lat, lng: group.lng }, t("deals.routeNeedGps"))}>
+              <li key={group.id} data-store={group.id} className="scroll-mt-3 overflow-visible">
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-2 rounded-card bg-card px-3 py-3 text-left shadow-card"
+                  onClick={() => {
+                    void openStoreRoute(state, { name: storeLabel, lat: group.lat, lng: group.lng }, t("deals.routeNeedGps"), t("deals.routeFromCity", { city: place.city || storeLabel })).then((fallback) => {
+                      if (fallback) onRouteNote?.(t("deals.routeFromCity", { city: place.city || storeLabel }));
+                    });
+                  }}
+                >
                   <div className="min-w-0 flex-1">
                     <p className="font-bold leading-snug break-words">{storeLabel}</p>
-                    <p className="text-sm text-muted">{formatDistance(group.km, imperial, state.settings.distanceUnit)}</p>
+                    <p className="text-sm leading-snug text-muted">{formatDistance(group.km, imperial, state.settings.distanceUnit)}{scope === "all" ? ` · ${t(`deals.place.${group.category}`)}` : ""}</p>
                   </div>
+                  <span className="shrink-0 text-sm font-bold text-primary">{t("deals.directions")}</span>
                 </button>
               </li>
             );
           })}
         </ul>
       ) : null}
+      {routeNote ? <p className="text-sm leading-snug font-semibold break-words text-pretty text-muted">{routeNote}</p> : null}
       <p className="text-sm leading-snug font-bold break-words text-pretty">{statusText}</p>
       <h2 className="text-base font-bold break-words">{t("deals.matching")}</h2>
       {currencyFallback ? <p className="text-sm leading-snug font-bold break-words text-pretty">{t("deals.currencyFallback")}</p> : null}
@@ -296,8 +323,8 @@ export function RadarStores({
             const labelKey = `item.${offer.productId}`;
             const label = t(labelKey) === labelKey ? offer.productId : t(labelKey);
             const money = state.settings.currency;
-            const promoMinor = convertMinor(Number.isFinite(offer.promoCents) ? offer.promoCents : 0, offer.currency, money);
-            const regularMinor = convertMinor(Number.isFinite(offer.regularCents) ? offer.regularCents : 0, offer.currency, money);
+            const promoMinor = convertMinor(Number.isFinite(offer.promoCents) ? Math.round(offer.promoCents) : 0, offer.currency, money);
+            const regularMinor = convertMinor(Number.isFinite(offer.regularCents) ? Math.round(offer.regularCents) : 0, offer.currency, money);
             const promo = fromMinor(promoMinor, money);
             const regular = fromMinor(regularMinor, money);
             const dirStore = stores.find((group) => group.id === offer.storeId || chainKey(group.name) === chainKey(offer.storeName));
@@ -306,7 +333,11 @@ export function RadarStores({
               <li key={offer.id} data-store={offer.storeId} className="grid gap-2 rounded-card bg-card px-3 py-3 shadow-card">
                 <div className="min-w-0">
                   <p className="font-bold leading-snug break-words">{label}</p>
-                  <button type="button" className="text-left text-sm leading-snug break-words text-muted" onClick={() => void openStoreRoute(state, { name: storeLabel, lat: offer.lat, lng: offer.lng }, t("deals.routeNeedGps"))}>
+                  <button type="button" className="text-left text-sm leading-snug break-words text-muted" onClick={() => {
+                    void openStoreRoute(state, { name: storeLabel, lat: offer.lat, lng: offer.lng }, t("deals.routeNeedGps"), t("deals.routeFromCity", { city: place.city || storeLabel })).then((fallback) => {
+                      if (fallback) onRouteNote?.(t("deals.routeFromCity", { city: place.city || storeLabel }));
+                    });
+                  }}>
                     {storeLabel} · {formatDistance(offer.km, imperial, state.settings.distanceUnit)}
                   </button>
                   <p className="text-sm">

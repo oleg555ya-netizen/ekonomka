@@ -1,5 +1,7 @@
 import { CATEGORY_SEEDS, alignedPlace } from "./catalog";
 import { levToEuro, periodContaining } from "./money";
+import { sanitizePlannedSpends } from "./planned";
+import { sanitizeRecurringState } from "./recurring";
 import { SPEND_IDS, type AppState, type Category, type CurrencyCode, type CustomCategory, type LastFix, type Settings, type SpendId } from "./types";
 
 export const DEFAULT_RADIUS_METERS = 10_000;
@@ -184,6 +186,7 @@ export function upgradeState(input: AppState): AppState {
   } else if (placeName) {
     placeName = aligned.city || placeName;
   }
+  const recurring = sanitizeRecurringState({ ...cleaned, settings: { ...cleaned.settings, currency: cleaned.settings.currency } });
   return {
     ...cleaned,
     ledger: Array.isArray(input.ledger) ? input.ledger : [],
@@ -191,6 +194,10 @@ export function upgradeState(input: AppState): AppState {
       ...coupon,
       codeKind: coupon.codeKind === "qr" || coupon.codeKind === "barcode" ? coupon.codeKind : undefined,
     })),
+    recurringPayments: recurring.recurringPayments,
+    recurringFacts: recurring.recurringFacts,
+    billCategories: recurring.billCategories,
+    plannedSpends: sanitizePlannedSpends({ ...cleaned, settings: { ...cleaned.settings, currency: cleaned.settings.currency } }),
     categories: withCategories(input.categories),
     settings: {
       ...settings,

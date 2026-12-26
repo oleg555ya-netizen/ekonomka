@@ -1,46 +1,31 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { Settings, CalendarDays, ChevronDown } from "lucide-react";
+import { Settings, CalendarDays, ChevronDown, ChevronRight } from "lucide-react";
 import { AccountChip } from "./account-chip";
 import { toast } from "sonner";
-import { activeDeals, budgetSnapshot, dealScore, dealToBase, inPantry, nearby, onShoppingList, productLabel, storesOnMap, suggestPrice } from "@/lib/ekonomka/analytics";
+import { budgetSnapshot, inPantry, nearby, onShoppingList, productLabel, storesOnMap, suggestPrice } from "@/lib/ekonomka/analytics";
+import { dealInCart, radarScopeOf, readRadarPool, visibleRadarOffers } from "@/lib/ekonomka/deal-cards";
+import { radiusMetersOf } from "@/lib/ekonomka/upgrade";
 import { useCart } from "@/lib/ekonomka/context";
 import { round2, toCents } from "@/lib/ekonomka/ids";
 import { acceptRollover, addToList, declineRollover } from "@/lib/ekonomka/mutate";
-import { formatDate, formatMoney, formatNearbyDistance, formatRadius, prefersMetricDistance } from "@/lib/ekonomka/money";
+import { convertMinor, formatDate, formatMoney, formatNearbyDistance, formatRadius, fromMinor, prefersMetricDistance } from "@/lib/ekonomka/money";
+import { formatMinor, periodMandatoryMinor, reminderOccurrences, upcomingOccurrences } from "@/lib/ekonomka/recurring";
 import { forecastFor, purchasesOf } from "@/lib/ekonomka/predict";
 import { dealsCountText, getLanguage, useT } from "@/lib/ekonomka/i18n";
 import { canUse } from "@/lib/ekonomka/upgrade";
 import { categoryForLine } from "@/lib/ekonomka/quick-catalog";
-import { areaKey, nearestByChain } from "@/lib/ekonomka/catalog";
+import { areaKey, chainKey, nearestByChain } from "@/lib/ekonomka/catalog";
 import { armRadar, setCartPane, setDealsView, setWalletTab } from "@/lib/ekonomka/nav";
 import { useSheet } from "./sheet-context";
 import { BrandMark } from "./brand-mark";
+import { RecurringIcsButton, RecurringLine } from "./recurring-actions";
 import { Cash, StoreMark, buzz } from "./ui";
-
-function cheaperForHousehold(state: Parameters<typeof suggestPrice>[0], deal: Parameters<typeof dealToBase>[0]) {
-  const prices = dealToBase(deal, state.settings.currency);
-  const currency = state.settings.currency;
-  const promo = toCents(prices.promo, currency);
-  const regular = toCents(prices.regular, currency);
-  if (promo <= 0 || promo >= regular) return false;
-  const last = suggestPrice(state, deal.productId);
-  if (last.paid > 0) return promo < toCents(last.paid, currency);
-  const product = state.products.find((item) => item.id === deal.productId);
-  if (!product?.categoryId) return false;
-  return state.products.some((item) => item.id !== deal.productId && item.categoryId === product.categoryId && purchasesOf(state, item.id).length > 0);
-}
 
 function soonOut(product: { depletedAt: string | null }, forecast: ReturnType<typeof forecastFor>) {
   if (product.depletedAt) return false;
   if (!forecast || forecast.coldStart || forecast.status === "insufficient" || forecast.status === "untracked") return false;
   return forecast.status === "running_low";
-}
-
-function finishedOut(product: { depletedAt: string | null }, forecast: ReturnType<typeof forecastFor>) {
-  if (product.depletedAt) return true;
-  if (!forecast || forecast.coldStart || forecast.status === "insufficient" || forecast.status === "untracked") return false;
-  return forecast.status === "empty";
 }
 
 function CartBox({ label, onAdd }: { label: string; onAdd: () => void }) {
@@ -50,6 +35,9 @@ function CartBox({ label, onAdd }: { label: string; onAdd: () => void }) {
     </button>
   );
 }
+
+const STOCK_PILL =
+  "inline-flex min-h-11 w-full min-w-0 items-center justify-center gap-1 rounded-full border border-primary bg-primary-soft px-2 py-1 text-center text-sm leading-none font-bold whitespace-normal text-ink";
 
 function Ribbon({
   title,
@@ -70,16 +58,16 @@ function Ribbon({
 }) {
   return (
     <div className="min-w-0">
-      <div className="flex items-center gap-2">
+      <div className="grid grid-cols-[repeat(2,minmax(0,1fr))] items-stretch gap-2">
         <button
           type="button"
-          className="relative inline-flex min-h-11 min-w-0 flex-1 items-center justify-center rounded-full border border-primary bg-primary-soft px-10 text-center text-sm leading-snug font-bold text-ink"
+          className={STOCK_PILL}
           aria-expanded={open}
           aria-controls={controlsId}
           onClick={onToggle}
         >
-          <span className="min-w-0 text-center break-words">{title}{count ? ` (${count})` : ""}</span>
-          <ChevronDown aria-hidden="true" className={`absolute top-1/2 right-4 size-4 -translate-y-1/2 text-muted transition-transform ${open ? "rotate-180" : ""}`} />
+          <span className="min-w-0 text-center">{title}{count ? ` (${count})` : ""}</span>
+          <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`} />
         </button>
         {aside}
       </div>
@@ -94,11 +82,9 @@ function Ribbon({
 
 function StockLine({
   item,
-  finished,
   onAdd,
 }: {
   item: { product: { id: string; unit: string; categoryId: string; name: string; catalogId?: string }; forecast: ReturnType<typeof forecastFor> };
-  finished: boolean;
   onAdd: () => void;
 }) {
   const { state } = useCart();
@@ -108,13 +94,11 @@ function StockLine({
   const last = purchasesOf(state, product.id).at(-1);
   const unit = t(`unit.${product.unit}`);
   const ratio = forecast?.ratio;
-  const left = finished
-    ? 0
-    : last && last.qty > 0 && Number.isFinite(ratio)
-      ? round2(Math.max(0, last.qty * (1 - Math.min(Math.max(ratio ?? 0, 0), 1))))
-      : null;
+  const left = last && last.qty > 0 && Number.isFinite(ratio)
+    ? round2(Math.max(0, last.qty * (1 - Math.min(Math.max(ratio ?? 0, 0), 1))))
+    : null;
   const when = t(Math.max(0, forecast?.daysLeft ?? 0) === 0 ? "home.daysLeftNone" : Math.max(0, forecast?.daysLeft ?? 0) === 1 ? "home.dayLeftShort" : "home.daysLeftShort", { count: Math.max(0, forecast?.daysLeft ?? 0) });
-  const detail = left != null && (finished || left > 0) ? `${left} ${unit}` : when;
+  const detail = left != null && left > 0 ? `${left} ${unit}` : when;
   const name = productLabel(product, t);
   return (
     <li className="flex items-center gap-3 rounded-2xl border border-line bg-card px-3 py-2">
@@ -145,10 +129,12 @@ export function HomeView() {
   const { open } = useSheet();
   const t = useT();
   const [lowOpen, setLowOpen] = useState(false);
-  const [finishedOpen, setFinishedOpen] = useState(false);
   const [openStore, setOpenStore] = useState<string | null>(null);
   const now = useMemo(() => Date.now(), [state]);
   const snap = budgetSnapshot(state, now);
+  const upcoming = upcomingOccurrences(state, new Date(now), 7);
+  const reminders = reminderOccurrences(state, new Date(now));
+  const mandatory = periodMandatoryMinor(state, snap.start, snap.end, state.settings.currency, true);
   const hasOwnStock = state.products.some((product) => inPantry(state, product));
   const inCart = (productId: string) => onShoppingList(state, productId);
   const watched = useMemo(
@@ -165,33 +151,23 @@ export function HomeView() {
         .sort((a, b) => (b.forecast?.ratio ?? 0) - (a.forecast?.ratio ?? 0)),
     [watched, state],
   );
-  const finished = useMemo(
-    () =>
-      watched
-        .filter((item) => finishedOut(item.product, item.forecast) && !inCart(item.product.id))
-        .sort((a, b) => (b.forecast?.ratio ?? 0) - (a.forecast?.ratio ?? 0)),
-    [watched, state],
-  );
   const lowWaiting = useMemo(
     () => watched.some((item) => soonOut(item.product, item.forecast) && inCart(item.product.id)),
     [watched, state],
   );
-  const finishedAllPlanned = useMemo(() => {
-    const all = watched.filter((item) => finishedOut(item.product, item.forecast));
-    return all.length > 0 && all.every((item) => inCart(item.product.id));
-  }, [watched, state]);
-  const finishedShared = useMemo(
-    () => watched.filter((item) => finishedOut(item.product, item.forecast) && inCart(item.product.id)).length,
-    [watched, state],
-  );
+  const [poolCards, setPoolCards] = useState(() => readRadarPool(state.settings.country));
+  useEffect(() => {
+    setPoolCards(readRadarPool(state.settings.country));
+  }, [state.settings.country]);
+  const radarScope = radarScopeOf(state);
+  const poolOffers = useMemo(() => visibleRadarOffers(state, now, poolCards, radarScope), [state, now, poolCards, radarScope]);
   const deals = useMemo(
     () =>
-      activeDeals(state, now)
-        .filter((deal) => cheaperForHousehold(state, deal))
-        .map((deal) => ({ deal, score: dealScore(state, deal, now), placed: onShoppingList(state, deal.productId) }))
-        .sort((a, b) => Number(a.placed) - Number(b.placed) || b.score - a.score)
+      poolOffers
+        .map((offer) => ({ offer, placed: dealInCart(state, offer.productId, offer.storeId, offer.storeName, offer.unit) }))
+        .sort((a, b) => Number(a.placed) - Number(b.placed) || a.offer.promoCents - b.offer.promoCents)
         .slice(0, 4),
-    [state, now],
+    [poolOffers, state],
   );
   const needsHistory = useMemo(
     () =>
@@ -205,15 +181,17 @@ export function HomeView() {
       }),
     [state, now, hasOwnStock, low.length, lowWaiting],
   );
+  const radiusKm = radiusMetersOf(state.settings.radiusMeters) / 1000;
   const near = useMemo(() => {
-    const deals = activeDeals(state, now);
     return nearestByChain(
-      nearby(state, state.settings.radiusMeters / 1000).filter(({ store }) => deals.some((deal) => deal.storeId === store.id)),
+      nearby(state, radiusKm).filter(({ store }) => poolOffers.some((offer) => offer.storeId === store.id || chainKey(offer.storeName) === chainKey(store.name))),
       (row) => row.store.name,
     ).slice(0, 8);
-  }, [state, now]);
+  }, [state, radiusKm, poolOffers]);
   const placedStores = useMemo(() => storesOnMap(state), [state]);
-  const dealCount = (storeId: string) => activeDeals(state, now).filter((deal) => deal.storeId === storeId).length;
+  const offersForStore = (store: { id: string; name: string }) =>
+    poolOffers.filter((offer) => offer.storeId === store.id || chainKey(offer.storeName) === chainKey(store.name));
+  const dealCount = (store: { id: string; name: string }) => offersForStore(store).length;
 
   function addProduct(productId: string, reason: "prediction" | "discount", storeId?: string, paid?: number, regular?: number | null) {
     const product = state.products.find((entry) => entry.id === productId);
@@ -225,6 +203,7 @@ export function HomeView() {
       addToList(current, {
         productId,
         catalogId: product?.catalogId,
+        customName: product ? undefined : (t(`item.${productId}`) !== `item.${productId}` ? t(`item.${productId}`) : undefined),
         quantity: last && last.qty > 0 ? round2(last.qty) : 1,
         paidUnit: known ? price : 0,
         priceUnset: paid == null && !known,
@@ -233,6 +212,7 @@ export function HomeView() {
         reason,
         unit: product?.unit,
         categoryId: categoryForLine({ productId, catalogId: product?.catalogId }, product?.categoryId),
+        skipIfPresent: reason === "discount",
       }),
     );
     buzz();
@@ -241,7 +221,7 @@ export function HomeView() {
   }
 
   return (
-    <main className="mx-auto grid w-full min-w-0 max-w-full gap-4 overflow-x-hidden px-4 pt-3 pb-28 sm:px-6 md:px-8 md:pt-4">
+    <main className="mx-auto grid w-full min-w-0 max-w-full gap-4 overflow-x-hidden px-4 pt-3 pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:px-6 md:px-8 md:pt-4">
       <header className="grid gap-2">
       <div className="flex min-w-0 items-center justify-between gap-3">
         <div className="min-w-0">
@@ -317,14 +297,14 @@ export function HomeView() {
               <span className="min-w-0 font-bold text-pretty text-muted">{t("home.spentHint")}</span>
               <span className="shrink-0 font-sans font-bold tabular-nums">{formatMoney(snap.spent, state.settings.currency)}</span>
             </span>
-            <Meter amount={snap.spent} total={snap.total} tone="ink" />
+            <Meter amount={snap.spent} total={snap.total} currency={state.settings.currency} tone="ink" label={t("home.meterPct", { pct: meterPct(snap.spent, snap.total, state.settings.currency) })} />
           </Link>
           <Link to="/list" className="block min-h-11" onClick={() => setCartPane("list")}>
             <span className="flex items-baseline justify-between gap-3">
               <span className="min-w-0 font-bold text-pretty text-muted">{t("home.cartHint")}</span>
               <span className="shrink-0 font-sans font-bold tabular-nums">{formatMoney(snap.cart, state.settings.currency)}</span>
             </span>
-            <Meter amount={snap.cart} total={snap.total} tone="accent" />
+            <Meter amount={snap.cart} total={snap.total} currency={state.settings.currency} tone="accent" label={t("home.meterPct", { pct: meterPct(snap.cart, snap.total, state.settings.currency) })} />
           </Link>
         </div>
         <p className="mt-3 flex flex-wrap items-baseline gap-x-1.5 text-sm leading-snug">
@@ -335,13 +315,39 @@ export function HomeView() {
         {snap.back > 0 ? (
           <p className="mt-2 text-sm font-bold text-primary">{t("home.returnMoney")} · {formatMoney(snap.back, state.settings.currency)}</p>
         ) : null}
+        {mandatory.total > 0 ? (
+          <p className="mt-2 text-sm font-bold text-ink">
+            {t("bill.budgetLine")} · {t("bill.factShort")} {formatMoney(formatMinor(mandatory.paid, state.settings.currency), state.settings.currency)} · {t("bill.planShort")} {formatMoney(formatMinor(mandatory.due, state.settings.currency), state.settings.currency)}
+          </p>
+        ) : null}
       </section>
       <section className="rounded-card bg-primary-soft p-4">
         <p className="text-sm font-bold text-primary">{t("home.savedTitle")}</p>
         <p className="font-display text-3xl">{formatMoney(snap.saved + state.settings.closedNetSavingsAmount, state.settings.currency)}</p>
-        <p className="text-sm text-muted">{t("home.closed")} {formatMoney(state.settings.closedNetSavingsAmount, state.settings.currency)}</p>
+        {toCents(state.settings.closedNetSavingsAmount, state.settings.currency) !== 0 ? (
+          <p className="text-sm text-muted">{t("home.closed")} {formatMoney(state.settings.closedNetSavingsAmount, state.settings.currency)}</p>
+        ) : null}
       </section>
       </div>
+
+      {reminders.length > 0 && state.settings.notify ? (
+        <section className="rounded-card bg-accent-soft p-4">
+          <p className="font-bold">{t("bill.remindBanner", { count: reminders.length })}</p>
+          <p className="mt-1 text-sm text-muted">{reminders.map((row) => row.payment.title).join(" · ")}</p>
+        </section>
+      ) : null}
+
+      {upcoming.length > 0 ? (
+        <section className="grid gap-2 rounded-card bg-card p-4 shadow-card">
+          <div className="flex items-baseline justify-between gap-3">
+            <h2 className="font-display text-2xl">{t("bill.upcoming")}</h2>
+            <RecurringIcsButton rows={upcoming} />
+          </div>
+          {upcoming.map((row) => (
+            <RecurringLine key={`${row.payment.id}-${row.periodKey}`} row={row} />
+          ))}
+        </section>
+      ) : null}
 
       <div className="grid min-w-0 max-w-full grid-cols-1 gap-4 lg:grid-cols-2">
       <section className="grid min-w-0 gap-2">
@@ -350,7 +356,7 @@ export function HomeView() {
           count={low.length}
           open={lowOpen}
           controlsId="home-running-low"
-          aside={<Link to="/list" className="tap shrink-0" onClick={() => setCartPane("stock")}>{t("home.pantry")}</Link>}
+          aside={<Link to="/list" className={STOCK_PILL} onClick={() => setCartPane("stock")}><span className="min-w-0 text-center">{t("home.pantry")}</span><ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" /></Link>}
           onToggle={() => setLowOpen((value) => !value)}
         >
           {low.length === 0 ? (
@@ -360,31 +366,11 @@ export function HomeView() {
           ) : (
             <ul className="grid gap-2">
               {low.map((item) => (
-                <StockLine key={item.product.id} item={item} finished={false} onAdd={() => addProduct(item.product.id, "prediction")} />
+                <StockLine key={item.product.id} item={item} onAdd={() => addProduct(item.product.id, "prediction")} />
               ))}
             </ul>
           )}
         </Ribbon>
-        {finished.length || finishedAllPlanned ? (
-          <Ribbon
-            title={t("status.empty")}
-            count={finished.length}
-            open={finishedOpen}
-            controlsId="home-finished"
-            onToggle={() => setFinishedOpen((value) => !value)}
-          >
-            {finishedShared > 0 && !finishedAllPlanned ? <p className="max-w-full text-sm leading-snug text-pretty text-muted">{t("home.alreadyShared", { count: finishedShared })}</p> : null}
-            {finished.length === 0 ? (
-              finishedAllPlanned ? <p className="max-w-full text-sm leading-snug text-pretty text-muted">{t("home.finishedInCart")}</p> : null
-            ) : (
-              <ul className="grid gap-2">
-                {finished.map((item) => (
-                  <StockLine key={item.product.id} item={item} finished onAdd={() => addProduct(item.product.id, "prediction")} />
-                ))}
-              </ul>
-            )}
-          </Ribbon>
-        ) : null}
       </section>
 
       <section>
@@ -395,18 +381,22 @@ export function HomeView() {
           </Link>
         </div>
         <div className="grid min-w-0 max-w-full grid-cols-1 gap-2 md:grid-cols-2">
-          {deals.map(({ deal, placed }) => {
-            const store = placedStores.find((item) => item.id === deal.storeId);
-            const prices = dealToBase(deal, state.settings.currency);
+          {deals.map(({ offer, placed }) => {
+            const store = placedStores.find((item) => item.id === offer.storeId);
+            const money = state.settings.currency;
+            const promoMinor = convertMinor(Math.round(offer.promoCents), offer.currency, money);
+            const regularMinor = convertMinor(Math.round(offer.regularCents), offer.currency, money);
+            const promo = fromMinor(promoMinor, money);
+            const regular = fromMinor(regularMinor, money);
+            const labelKey = `item.${offer.productId}`;
             return (
-              <article key={deal.id} className="flex items-center gap-3 rounded-card bg-card p-3 shadow-card">
-                <StoreMark name={store?.name ?? t("common.shop")} tone="mist" />
+              <article key={offer.id} className="flex items-center gap-3 rounded-card bg-card p-3 shadow-card">
+                <StoreMark name={store?.name ?? offer.storeName ?? t("common.shop")} tone="mist" />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-bold">{t(`item.${deal.productId}`) === `item.${deal.productId}` ? deal.title : t(`item.${deal.productId}`)}</p>
-                  <p className="break-words text-sm font-bold text-ink">{store?.name ?? t("common.shop")}</p>
+                  <p className="truncate font-bold">{t(labelKey) === labelKey ? offer.productId : t(labelKey)}</p>
+                  <p className="break-words text-sm font-bold text-ink">{store?.name ?? offer.storeName ?? t("common.shop")}</p>
                   <p className="text-sm text-muted">
-                    <Cash amount={prices.promo} /> <span className="line-through"><Cash amount={prices.regular} /></span>
-                    {deal.sponsored ? ` · ${t("common.ad")}` : ""}
+                    <Cash amount={promo} /> <span className="line-through"><Cash amount={regular} /></span>
                   </p>
                 </div>
                 <button
@@ -414,7 +404,7 @@ export function HomeView() {
                   className={placed ? "inline-flex min-h-11 shrink-0 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-center text-sm font-bold text-ink" : "inline-flex min-h-11 shrink-0 items-center justify-center rounded-full bg-accent px-3 text-center text-sm font-bold text-paper"}
                   aria-pressed={placed}
                   disabled={placed}
-                  onClick={() => addProduct(deal.productId, "discount", deal.storeId, prices.promo, prices.regular)}
+                  onClick={() => addProduct(offer.productId, "discount", offer.storeId.startsWith("area:") ? undefined : offer.storeId, promo, regular)}
                 >
                   {placed ? t("deals.addedBtn") : t("common.add")}
                 </button>
@@ -443,9 +433,9 @@ export function HomeView() {
           {near.length === 0 ? <li className="text-sm text-muted">{t("home.widen")}</li> : null}
           {near.map(({ store, km }) => {
             const dir = areaKey(store.address);
-            const count = dealCount(store.id);
+            const rows = offersForStore(store);
+            const count = dealCount(store);
             const open = openStore === store.id;
-            const rows = activeDeals(state, now).filter((deal) => deal.storeId === store.id);
             return (
               <li key={store.id} className="grid gap-1">
                 <div className="flex items-start justify-between gap-2">
@@ -464,16 +454,17 @@ export function HomeView() {
                 </div>
                 {open ? (
                   <ul className="grid gap-1 pb-1">
-                    {rows.map((deal) => {
-                      const prices = dealToBase(deal, state.settings.currency);
-                      const labelKey = `item.${deal.productId}`;
-                      const label = t(labelKey) === labelKey ? deal.title : t(labelKey);
+                    {rows.map((offer) => {
+                      const promo = fromMinor(convertMinor(offer.promoCents, offer.currency, state.settings.currency), state.settings.currency);
+                      const regular = fromMinor(convertMinor(offer.regularCents, offer.currency, state.settings.currency), state.settings.currency);
+                      const labelKey = `item.${offer.productId}`;
+                      const label = t(labelKey) === labelKey ? offer.productId : t(labelKey);
                       return (
-                        <li key={deal.id} className="flex items-baseline justify-between gap-2 text-sm">
+                        <li key={offer.id} className="flex items-baseline justify-between gap-2 text-sm">
                           <span className="min-w-0 break-words">{label}</span>
                           <span className="shrink-0 font-bold tabular-nums">
-                            <Cash amount={prices.promo} />
-                            {prices.regular > prices.promo ? <span className="ml-1 font-normal text-muted line-through"><Cash amount={prices.regular} /></span> : null}
+                            <Cash amount={promo} />
+                            {regular > promo ? <span className="ml-1 font-normal text-muted line-through"><Cash amount={regular} /></span> : null}
                           </span>
                         </li>
                       );
@@ -489,11 +480,21 @@ export function HomeView() {
   );
 }
 
-function Meter({ amount, total, tone }: { amount: number; total: number; tone: "ink" | "accent" }) {
-  const width = total > 0 ? Math.min(100, Math.max(0, (amount / total) * 100)) : 0;
+function meterPct(amount: number, total: number, currency: Parameters<typeof toCents>[1]) {
+  const totalMinor = toCents(total, currency);
+  const amountMinor = toCents(amount, currency);
+  if (totalMinor <= 0) return 0;
+  return Math.min(100, Math.max(0, Math.round((amountMinor * 100) / totalMinor)));
+}
+
+function Meter({ amount, total, currency, tone, label }: { amount: number; total: number; currency: Parameters<typeof toCents>[1]; tone: "ink" | "accent"; label: string }) {
+  const width = meterPct(amount, total, currency);
   return (
-    <span className="mt-1.5 block h-2 overflow-hidden rounded-full bg-line" aria-hidden>
-      <span className={`block h-full rounded-full ${tone === "ink" ? "bg-ink" : "bg-accent"}`} style={{ width: `${width}%` }} />
+    <span className="mt-1.5 grid gap-1">
+      <span className="block h-2 overflow-hidden rounded-full bg-line" aria-hidden>
+        <span className={`block h-full rounded-full ${tone === "ink" ? "bg-ink" : "bg-accent"}`} style={{ width: `${width}%` }} />
+      </span>
+      <span className="text-xs font-bold text-muted">{label}</span>
     </span>
   );
 }

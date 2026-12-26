@@ -79,10 +79,9 @@ export function CatalogSheet({
               const count = quantities[item.id] ?? quantities[item.productId ?? ""] ?? 0;
               const unit = picked[item.id] ?? item.unit;
               return (
-                <li key={item.id} className="grid gap-1">
-                  <button type="button" className="flex min-h-12 w-full items-center gap-3 rounded-2xl border border-line bg-card px-3 text-left font-bold text-ink active:bg-primary-soft" onClick={() => onAdd(item, unit)}>
+                <li key={item.id} className="flex min-w-0 items-center gap-2">
+                  <button type="button" className="flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-2xl border border-line bg-card px-3 text-left font-bold text-ink active:bg-primary-soft" onClick={() => onAdd(item, unit)}>
                     <span className="min-w-0 flex-1 truncate font-bold">{t(`quick.item.${item.id}`)}</span>
-                    <span className="text-sm text-muted">{t(`unit.${unit}`)}</span>
                     {count > 0 ? (
                       <span className="grid min-w-7 place-items-center rounded-full bg-primary px-1.5 text-sm font-bold text-paper tabular-nums">{trimQty(count)}</span>
                     ) : (

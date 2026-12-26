@@ -7,8 +7,9 @@ import { useCart } from "@/lib/ekonomka/context";
 import { activeLocale, useT } from "@/lib/ekonomka/i18n";
 import { listenOnce } from "@/lib/ekonomka/voice";
 import { formatMoney, toBase } from "@/lib/ekonomka/money";
-import { SHOP_UNITS, type CurrencyCode, type StockStatus, type Tone, type Unit } from "@/lib/ekonomka/types";
+import { type CurrencyCode, type StockStatus, type Tone, type Unit } from "@/lib/ekonomka/types";
 import { BrandMark } from "./brand-mark";
+import { UnitPick } from "./qty-pill";
 
 const ICONS = { milk: Milk, apple: Apple, wheat: Wheat, croissant: Croissant, beef: Beef, sparkles: Sparkles, heart: Heart, paw: PawPrint, cup: CupSoda, snow: Snowflake, cookie: Cookie };
 
@@ -33,7 +34,7 @@ export function toneClass(tone: Tone) {
 
 export function StatusPill({ status }: { status: StockStatus }) {
   const t = useT();
-  return <span className={cn("inline-flex rounded-full px-2.5 py-1 text-sm font-bold", statusClass(status))}>{t(`status.${status}`)}</span>;
+  return <span className={cn("inline-flex max-w-full rounded-full px-2.5 py-1 text-center text-sm leading-snug font-bold whitespace-normal", statusClass(status))}>{t(`status.${status}`)}</span>;
 }
 
 export function statusClass(status: StockStatus) {
@@ -50,8 +51,18 @@ export function statusClass(status: StockStatus) {
 }
 
 
-export function StoreMark({ name, tone }: { name: string; tone: Tone }) {
-  return <span className={cn("grid size-11 shrink-0 place-items-center rounded-2xl text-sm font-bold", toneClass(tone))}>{name.slice(0, 2).toUpperCase()}</span>;
+const MARK_SKIP = new Set(["для", "of", "the", "and", "и", "з", "de", "la", "le", "der", "die", "das"]);
+
+export function markLetters(name: string) {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const significant = words.filter((word) => !MARK_SKIP.has(word.toLowerCase()));
+  const source = significant.length ? significant : words;
+  if (source.length >= 2) return `${source[0][0] ?? ""}${source[source.length - 1][0] ?? ""}`.toUpperCase();
+  return (source[0] ?? name).slice(0, 2).toUpperCase();
+}
+
+export function StoreMark({ name, tone, product }: { name: string; tone: Tone; product?: boolean }) {
+  return <span className={cn("grid size-11 shrink-0 place-items-center rounded-2xl text-sm font-bold", toneClass(tone))}>{product ? markLetters(name) : name.slice(0, 2).toUpperCase()}</span>;
 }
 
 export function Cash({
@@ -121,26 +132,7 @@ export function SheetFrame({ title, onClose, children }: { title: string; onClos
 }
 
 export function UnitSwitch({ value, onChange }: { value: Unit; onChange: (unit: Unit) => void }) {
-  const t = useT();
-  const units = SHOP_UNITS.includes(value) ? SHOP_UNITS : [value, ...SHOP_UNITS];
-  return (
-    <div className="flex flex-wrap gap-1" role="group">
-      {units.map((unit) => {
-        const on = unit === value;
-        return (
-          <button
-            key={unit}
-            type="button"
-            aria-pressed={on}
-            onClick={() => onChange(unit)}
-            className={`min-h-11 rounded-full border px-2.5 text-sm leading-snug font-bold ${on ? "border-primary bg-primary text-paper" : "border-primary bg-primary-soft text-ink"}`}
-          >
-            {t(`unit.${unit}`)}
-          </button>
-        );
-      })}
-    </div>
-  );
+  return <UnitPick unit={value} onChange={onChange} />;
 }
 
 export const btnPrimary = "inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary px-4 text-center font-bold text-paper active:brightness-95 disabled:opacity-50";

@@ -1,3 +1,4 @@
+import { catalogCategory } from "./categories";
 import { normalizeName } from "./ids";
 import type { ListStop, Unit } from "./types";
 
@@ -312,7 +313,7 @@ const GROUP_HINTS: [QuickGroup, string[]][] = [
   ["diet", ["diet", "дієт", "диет", "без глютен", "gluten", "дитяче харч", "детское питан"]],
   ["paper", ["paper", "папір", "бумаг", "сервет", "салфет", "фольг", "плівк", "пленк"]],
   ["electronics", ["battery", "батарей", "лампоч", "bulb", "заряд"]],
-  ["housewares", ["plate", "таріл", "тарел", "каструл", "посуд", "посуда"]],
+  ["housewares", ["plate", "таріл", "тарел", "каструл", "посуд", "посуда", "стул", "стілец", "стільц", "chair", "мебел", "меблі", "furniture", "диван", "sofa", "шкаф", "шафа", "комод", "крісл", "кресл", "табурет", "stool"]],
   ["pharmacy", ["vitamin", "вітамін", "витамин", "пластир", "пластыр", "аптек", "ліки", "лекар"]],
   ["pets", ["dog", "cat", "собак", "кіш", "кош", "корм для", "наповнювач", "наполнитель"]],
   ["family", ["diaper", "підгуз", "подгуз", "дитяч", "детск", "baby"]],
@@ -321,12 +322,32 @@ const GROUP_HINTS: [QuickGroup, string[]][] = [
   ["care", ["shampoo", "шампун", "паста", "зубн", "дезодорант"]],
 ];
 
+const FURNITURE_HINTS = ["стул", "стілец", "стільц", "chair", "мебел", "меблі", "furniture", "диван", "sofa", "шкаф", "шафа", "комод", "крісл", "кресл", "табурет", "stool"];
+
 export function guessGroup(name: string): QuickGroup {
   const key = normalizeName(name);
   for (const [group, hints] of GROUP_HINTS) {
     if (hints.some((hint) => key.includes(normalizeName(hint)))) return group;
   }
   return "pantry";
+}
+
+/** Spend category for a free-text line. Furniture stays out of groceries. */
+export function guessSpend(name: string): string {
+  const key = normalizeName(name);
+  if (FURNITURE_HINTS.some((hint) => key.includes(normalizeName(hint)))) return "repair";
+  return guessGroup(name);
+}
+
+export function quickByProductId(productId: string) {
+  const id = productId.trim();
+  if (!id) return undefined;
+  return QUICK_ITEMS.find((item) => item.productId === id || item.id === id);
+}
+
+export function isPlaceholderName(name?: string | null) {
+  const text = name?.trim() ?? "";
+  return !text || /^item$/i.test(text);
 }
 
 const FOOD_GROUPS = new Set(["produce", "dairy", "meat", "fish", "bakery", "pantry", "canned", "snacks", "frozen", "drinks", "diet"]);
@@ -386,16 +407,44 @@ for (const [id, categoryId] of [["olive", "pantry"], ["towels", "home"], ["dog",
   PRODUCT_CATEGORY.set(id, categoryId);
 }
 
+function agrees(left: string, right?: string) {
+  if (!right) return true;
+  return catalogCategory(left) === catalogCategory(right);
+}
+
 export function categoryForLine(item: { catalogId?: string; productId?: string; categoryId?: string }, productCategory?: string) {
   if (item.catalogId) {
     const quick = byId.get(item.catalogId);
-    if (quick) return quick.categoryId;
+    if (quick && agrees(quick.categoryId, productCategory)) return quick.categoryId;
   }
   if (item.productId) {
     const known = PRODUCT_CATEGORY.get(item.productId);
-    if (known) return known;
+    if (known && agrees(known, productCategory)) return known;
   }
-  return item.categoryId || productCategory || "pantry";
+  if (item.categoryId) return item.categoryId;
+  if (productCategory) return productCategory;
+  return "pantry";
+}
+
+/** Prefer a name-based non-food category when the stored value fell back to groceries. */
+export function categoryForNamedLine(
+  item: { catalogId?: string; productId?: string; categoryId?: string; customName?: string },
+  productCategory?: string,
+  name = "",
+) {
+  const stored = item.categoryId?.trim() || "";
+  const label = name.trim() || item.customName?.trim() || "";
+  const guessed = label ? guessSpend(label) : "";
+  const storedBucket = stored ? catalogCategory(stored) : "";
+  const guessedBucket = guessed ? catalogCategory(guessed) : "";
+  const productBucket = productCategory ? catalogCategory(productCategory) : "";
+  if (!stored || storedBucket === "groceries") {
+    if (guessed && guessed !== "pantry" && guessedBucket !== "groceries") return guessed;
+    if (productCategory) return productCategory;
+    return categoryForLine(item, productCategory);
+  }
+  if (productBucket && guessedBucket && productBucket === guessedBucket && productBucket !== storedBucket) return productCategory!;
+  return stored;
 }
 
 export function catalogMessages(lang: string): Record<string, string> {
