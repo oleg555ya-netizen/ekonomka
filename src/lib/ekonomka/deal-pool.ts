@@ -27,6 +27,7 @@ function fromRow(row: Row): PublicDeal | null {
     regularCents: row.regular_cents,
     currency: row.currency,
     updatedAt,
+    unit: row.product_id === "bananas" ? "kg" : "pcs",
   });
 }
 
@@ -48,6 +49,8 @@ export const shareAreaDeals = createServerFn({ method: "POST" })
         promoCents: Number(card.promoCents),
         regularCents: Number(card.regularCents),
         currency: String(card.currency ?? ""),
+        unit: card.unit,
+        validUntil: typeof card.validUntil === "string" ? card.validUntil : undefined,
       });
       if (clean) cards.push(clean);
     }
@@ -74,9 +77,10 @@ export const shareAreaDeals = createServerFn({ method: "POST" })
             updated_at = now()
         `;
       }
+      console.info("[radar] share", { status: "ok", saved: data.length, country: data[0]?.country ?? "" });
       return { ok: true as const, saved: data.length };
     } catch (error) {
-      console.error("[ekonomka] shareAreaDeals", error);
+      console.error("[radar] share", { status: "error", source: "regional_deals", reason: "network", error });
       return { ok: false as const, saved: 0 };
     }
   });
@@ -95,32 +99,72 @@ export const loadAreaDeals = createServerFn({ method: "POST" })
     return { country, lat, lng, radiusKm: Math.min(50, Math.max(0.5, radiusKm)) };
   })
   .handler(async ({ data }) => {
-    if (!data) return { ok: false as const, cards: [] as PublicDeal[] };
-    const latPad = data.radiusKm / 111 + 0.02;
-    const lngPad = data.radiusKm / (111 * Math.max(0.2, Math.cos((data.lat * Math.PI) / 180))) + 0.02;
-    const minLat = Math.round((data.lat - latPad) * 1e5);
-    const maxLat = Math.round((data.lat + latPad) * 1e5);
-    const minLng = Math.round((data.lng - lngPad) * 1e5);
-    const maxLng = Math.round((data.lng + lngPad) * 1e5);
-    try {
+    if (!data) {
+      console.info("[radar] load", { status: "error", source: "regional_deals", reason: "invalid-region" });
+      return { ok: false as const, reason: "invalid" as const, cards: [] as PublicDeal[] };
+    }
+    const box = (radiusKm: number) => {
+      const latPad = radiusKm / 111 + 0.02;
+      const lngPad = radiusKm / (111 * Math.max(0.2, Math.cos((data.lat * Math.PI) / 180))) + 0.02;
+      return {
+        minLat: Math.round((data.lat - latPad) * 1e5),
+        maxLat: Math.round((data.lat + latPad) * 1e5),
+        minLng: Math.round((data.lng - lngPad) * 1e5),
+        maxLng: Math.round((data.lng + lngPad) * 1e5),
+      };
+    };
+    const read = async (radiusKm: number) => {
       const sql = await getSql();
+      const area = box(radiusKm);
       const rows = await sql<Row>`
         select id, country, area_lat, area_lng, store_name, product_id, promo_cents, regular_cents, currency, updated_at
         from regional_deals
         where country = ${data.country}
-          and area_lat between ${minLat} and ${maxLat}
-          and area_lng between ${minLng} and ${maxLng}
+          and area_lat between ${area.minLat} and ${area.maxLat}
+          and area_lng between ${area.minLng} and ${area.maxLng}
           and updated_at > now() - interval '14 days'
         order by updated_at desc
         limit 200
       `;
-      const cards = rows.flatMap((row) => {
+      return rows.flatMap((row) => {
         const card = fromRow(row);
         return card ? [card] : [];
       });
-      return { ok: true as const, cards };
+    };
+    try {
+      let cards = await read(data.radiusKm);
+      let source = "city";
+      if (!cards.length && data.radiusKm < 50) {
+        cards = await read(50);
+        if (cards.length) source = "region";
+      }
+      let expired = 0;
+      if (!cards.length) {
+        const sql = await getSql();
+        const area = box(data.radiusKm);
+        const stale = await sql<{ n: number | string }>`
+          select count(*)::int as n
+          from regional_deals
+          where country = ${data.country}
+            and area_lat between ${area.minLat} and ${area.maxLat}
+            and area_lng between ${area.minLng} and ${area.maxLng}
+            and updated_at <= now() - interval '14 days'
+        `;
+        expired = Number(stale[0]?.n ?? 0);
+      }
+      const reason = cards.length ? "ok" : expired > 0 ? "expired" : "no-city-match";
+      console.info("[radar] load", {
+        status: "ok",
+        source,
+        country: data.country,
+        radiusKm: data.radiusKm,
+        cards: cards.length,
+        expired,
+        reason,
+      });
+      return { ok: true as const, reason, source, cards };
     } catch (error) {
-      console.error("[ekonomka] loadAreaDeals", error);
-      return { ok: false as const, cards: [] as PublicDeal[] };
+      console.error("[radar] load", { status: "error", source: "regional_deals", country: data.country, radiusKm: data.radiusKm, reason: "network", error });
+      return { ok: false as const, reason: "network" as const, cards: [] as PublicDeal[] };
     }
   });

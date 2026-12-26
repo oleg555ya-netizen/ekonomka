@@ -1,4 +1,5 @@
 import { EUROPE_BUDGETS, EUROPE_CITIES, EUROPE_COUNTRIES, EUROPE_CURRENCIES, EUROPE_LANGUAGES, EUROPE_PLACES, EUROPE_STORES } from "./europe";
+import { canonicalCityId } from "./city-names";
 import { messages } from "./i18n";
 import { haversineKm } from "./money";
 import type { CurrencyCode, RegionCode, Store, StoreCategory, Tone } from "./types";
@@ -202,7 +203,7 @@ export const AFFILIATES: Record<string, string> = {
   "ua-atb": "https://www.atbmarket.com",
 };
 
-export type Place = { lat: number; lng: number; city: string };
+export type Place = { lat: number; lng: number; city: string; postal?: string };
 
 export const PLACES: Record<string, Place> = {
   UA: { lat: 50.4501, lng: 30.5234, city: "Kyiv" },
@@ -238,6 +239,7 @@ export const CITIES: Record<string, Place[]> = {
     { lat: 48.1351, lng: 11.582, city: "Munich" },
     { lat: 50.9375, lng: 6.9603, city: "Cologne" },
     { lat: 50.1109, lng: 8.6821, city: "Frankfurt" },
+    { lat: 49.5489, lng: 8.6669, city: "Weinheim", postal: "69469" },
   ],
   PL: [
     { lat: 52.2297, lng: 21.0122, city: "Warsaw" },
@@ -307,10 +309,14 @@ export function nearestCity(country: string, lat: number, lng: number, maxKm = 8
   return best;
 }
 
+function catalogCity(country: string, placeName?: string) {
+  const id = canonicalCityId(placeName?.trim() ?? "");
+  if (!id) return undefined;
+  return citiesFor(country).find((city) => city.city === id);
+}
+
 function knownCity(country: string, placeName?: string) {
-  const name = placeName?.trim();
-  if (!name) return "";
-  return citiesFor(country).some((city) => city.city === name) ? name : "";
+  return catalogCity(country, placeName)?.city ?? "";
 }
 
 function isCountryLabel(country: string, placeName: string) {
@@ -324,11 +330,13 @@ function isCountryLabel(country: string, placeName: string) {
 const CITY_MATCH_KM = 12;
 
 export function cityLabel(country: string, lat: number, lng: number, placeName?: string): string {
+  const named = placeName?.trim() ?? "";
+  const known = knownCity(country, named);
+  if (known) return known;
+  if (named && !isCountryLabel(country, named)) return named;
   const close = nearestCity(country, lat, lng, CITY_MATCH_KM)?.city;
   if (close) return close;
-  const named = placeName?.trim() ?? "";
-  if (!named || isCountryLabel(country, named) || knownCity(country, named)) return "";
-  return named;
+  return "";
 }
 
 /**
@@ -342,7 +350,7 @@ export function alignedPlace(
   coords?: { lat: number; lng: number } | null,
 ): { lat: number; lng: number; city: string; snapped: boolean } {
   const named = placeName?.trim() ?? "";
-  const known = citiesFor(country).find((city) => city.city === named);
+  const known = catalogCity(country, named);
   const point = coords && Number.isFinite(coords.lat) && Number.isFinite(coords.lng) ? coords : null;
   if (known) {
     if (point && haversineKm(point, known) <= CITY_MATCH_KM) return { lat: point.lat, lng: point.lng, city: known.city, snapped: false };
@@ -350,8 +358,11 @@ export function alignedPlace(
     return { lat: known.lat, lng: known.lng, city: known.city, snapped: moved };
   }
   if (point) return { lat: point.lat, lng: point.lng, city: cityLabel(country, point.lat, point.lng, named), snapped: false };
+  if (named && !isCountryLabel(country, named)) {
+    return { lat: Number.NaN, lng: Number.NaN, city: named, snapped: false };
+  }
   const place = placeFor(country);
-  return { lat: place.lat, lng: place.lng, city: named && !isCountryLabel(country, named) ? named : place.city, snapped: false };
+  return { lat: place.lat, lng: place.lng, city: place.city, snapped: false };
 }
 
 /** City for the deals line. A saved country name is not used in place of a town. */

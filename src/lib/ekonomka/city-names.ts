@@ -75,3 +75,29 @@ export const cityNamePatch: Record<string, Record<string, string>> = {
   ),
   nl: table("Kiev|Lviv|Charkov|Odessa|Dnipro|Berlijn|Hamburg|München|Keulen|Frankfurt|Warschau|Krakau|Danzig|Wrocław|Parijs|Lyon|Marseille|Madrid|Barcelona|Sevilla|Milaan|Rome|Verona|Amsterdam|Rotterdam|Utrecht|Praag|Brno|Austin|New York|Los Angeles|Chicago|Toronto|Montreal|Vancouver|Wenen|Innsbruck|Graz|Brussel|Antwerpen|Luik|Sofia|Plovdiv|Varna|Zagreb|Split|Rijeka|Nicosia|Limassol|Kopenhagen|Aarhus|Odense|Tallinn|Tartu|Helsinki|Tampere|Turku|Athene|Thessaloniki|Boedapest|Szeged|Debrecen|Dublin|Cork|Galway|Riga|Liepaja|Vilnius|Kaunas|Luxemburg|Valletta|Lissabon|Porto|Boekarest|Cluj-Napoca|Bratislava|Košice|Ljubljana|Maribor|Stockholm|Göteborg|Malmö|Oslo|Bergen|Bern|Zürich|Genève|Vaduz|Londen|Manchester|Edinburgh|Reykjavik|Belgrado|Novi Sad|Sarajevo|Tuzla|Podgorica|Skopje|Tirana|Chisinau|Andorra la Vella|Monaco|San Marino|Vaticaanstad"),
 };
+
+const weinheimNames: Record<string, { name: string; from?: string }> = {
+  en: { name: "Weinheim" },
+  uk: { name: "Вайнгайм", from: "Вайнгайма" },
+  ru: { name: "Вайнхайм", from: "Вайнхайма" },
+  de: { name: "Weinheim" },
+  pl: { name: "Weinheim", from: "Weinheimu" },
+  fr: { name: "Weinheim" },
+  es: { name: "Weinheim" },
+  it: { name: "Weinheim" },
+  cs: { name: "Weinheim", from: "Weinheimu" },
+  nl: { name: "Weinheim" },
+};
+
+for (const [lang, labels] of Object.entries(weinheimNames)) {
+  const table = cityNamePatch[lang];
+  if (!table) continue;
+  table["city.Weinheim"] = labels.name;
+  if (labels.from) table["city.from.Weinheim"] = labels.from;
+}
+
+export function canonicalCityId(name: string) {
+  const key = name.trim().toLowerCase();
+  if (key === "weinheim" || key === "вайнхайм" || key === "ванхайм" || key === "вайнхайма" || key === "вайнгайм" || key === "вайнгайма") return "Weinheim";
+  return name.trim();
+}

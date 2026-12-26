@@ -851,8 +851,8 @@ function CheckoutSheet() {
   const [receiptTotal, setReceiptTotal] = useState("");
   const snap = budgetSnapshot(state, Date.now());
   const lineTotal = (item: { priceUnset?: boolean; paidUnit: number; quantity: number }) =>
-    item.priceUnset || !Number.isFinite(item.paidUnit) || !Number.isFinite(item.quantity) ? 0 : lineCents(item.paidUnit, item.quantity);
-  const subtotal = fromCents(checked.reduce((sum, item) => sum + lineTotal(item), 0));
+    item.priceUnset || !Number.isFinite(item.paidUnit) || !Number.isFinite(item.quantity) ? 0 : lineCents(item.paidUnit, item.quantity, state.settings.currency);
+  const subtotal = fromCents(checked.reduce((sum, item) => sum + lineTotal(item), 0), state.settings.currency);
   const taxPct = parseDecimal(taxRate) ?? 0;
   const tax = round2(subtotal * (Math.max(0, taxPct) / 100));
   const after = round2(snap.available - tax);
@@ -929,11 +929,11 @@ function CheckoutSheet() {
           onBlur={() => {
             const parsed = parseDecimal(receiptTotal);
             if (parsed == null || parsed <= 0) return;
-            const cents = unitCentsForTotal(toCents(parsed), checked.map((item) => item.quantity));
+            const cents = unitCentsForTotal(toCents(parsed, state.settings.currency), checked.map((item) => item.quantity));
             update((current) => {
               let next = current;
               checked.forEach((item, index) => {
-                next = updateListItem(next, item.id, { paidUnit: (cents[index] ?? 0) / 100, priceUnset: false });
+                next = updateListItem(next, item.id, { paidUnit: fromCents(cents[index] ?? 0, current.settings.currency), priceUnset: false });
               });
               return next;
             });

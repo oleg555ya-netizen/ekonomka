@@ -1,8 +1,9 @@
-import { activeDeals, mapCenter, onShoppingList, storesOnMap } from "./analytics";
-import { fromCents, toCents } from "./ids";
-import { haversineKm } from "./money";
+import { activeDeals, mapCenter, storesOnMap } from "./analytics";
+import { normalizeName } from "./ids";
+import { fromMinor, haversineKm, toMinor } from "./money";
+import { radiusMetersOf } from "./upgrade";
 import { forecastFor, purchasesOf } from "./predict";
-import type { AppState, CurrencyCode } from "./types";
+import type { AppState, CurrencyCode, Unit } from "./types";
 
 /** Catalog products the radar may share. Free text never enters the area pool. */
 export const RADAR_PRODUCTS = ["coffee", "detergent", "bananas", "cereal", "eggs", "yogurt", "soap", "olive"] as const;
@@ -30,6 +31,8 @@ export type PublicDeal = {
   regularCents: number;
   currency: CurrencyCode;
   updatedAt: string;
+  unit: Unit;
+  validUntil: string;
 };
 
 export type RadarOffer = PublicDeal & {
@@ -53,8 +56,8 @@ export function areaCell(lat: number, lng: number) {
   };
 }
 
-export function majorMoney(cents: number) {
-  return fromCents(cents);
+export function majorMoney(cents: number, currency: CurrencyCode) {
+  return fromMinor(cents, currency);
 }
 
 function cleanStore(name: string) {
@@ -72,6 +75,8 @@ export function publicDeal(input: {
   regularCents: number;
   currency: string;
   updatedAt?: string;
+  unit?: Unit;
+  validUntil?: string;
 }): PublicDeal | null {
   const storeName = cleanStore(input.storeName);
   if (!storeName || !isRadarProduct(input.productId)) return null;
@@ -86,6 +91,11 @@ export function publicDeal(input: {
   const country = input.country.trim().toUpperCase().slice(0, 2);
   if (!/^[A-Z]{2}$/.test(country)) return null;
   const id = `${country}|${cell.areaLat}|${cell.areaLng}|${storeName.toLowerCase()}|${input.productId}`;
+  const updatedAt = input.updatedAt && !Number.isNaN(Date.parse(input.updatedAt)) ? input.updatedAt : new Date(0).toISOString();
+  const validUntil = input.validUntil && !Number.isNaN(Date.parse(input.validUntil))
+    ? input.validUntil
+    : new Date(Date.parse(updatedAt) + 14 * 86_400_000).toISOString();
+  const unit = input.unit === "kg" || input.unit === "g" || input.unit === "l" || input.unit === "ml" || input.unit === "pack" || input.unit === "oz" || input.unit === "lb" ? input.unit : "pcs";
   return {
     id,
     country,
@@ -96,12 +106,50 @@ export function publicDeal(input: {
     promoCents,
     regularCents,
     currency: input.currency as CurrencyCode,
-    updatedAt: input.updatedAt && !Number.isNaN(Date.parse(input.updatedAt)) ? input.updatedAt : new Date(0).toISOString(),
+    updatedAt,
+    unit,
+    validUntil,
   };
 }
 
+function baseStoreId(id: string) {
+  return id.split("~")[0] ?? id;
+}
+
+/** Exact branch if it is inside the radius; otherwise the nearest branch of the same shop that is. */
+export function placeDealStore(state: AppState, storeId: string) {
+  const center = mapCenter(state);
+  const radiusKm = radiusMetersOf(state.settings.radiusMeters) / 1000;
+  const stores = storesOnMap(state).filter((store) => store.lat != null && store.lng != null);
+  const kmOf = (store: (typeof stores)[number]) => haversineKm(center, { lat: store.lat!, lng: store.lng! });
+  const exact = stores.find((store) => store.id === storeId);
+  if (exact && kmOf(exact) <= radiusKm + 0.05) return { store: exact, fallback: false };
+  const root = baseStoreId(storeId);
+  const sibling = stores
+    .filter((store) => (store.id === root || store.id.startsWith(`${root}~`)) && kmOf(store) <= radiusKm + 0.05)
+    .sort((left, right) => kmOf(left) - kmOf(right))[0];
+  return sibling ? { store: sibling, fallback: true } : null;
+}
+
+/** Planned-cart match for a radar card. Empty or store-only keys never hide a deal. */
+export function dealInCart(state: AppState, productId: string) {
+  const id = productId.trim();
+  if (!id) return false;
+  const product = state.products.find((item) => item.id === id);
+  const catalogId = product?.catalogId?.trim() ?? "";
+  const name = product ? normalizeName(product.name) : "";
+  return state.list.some((item) => {
+    const itemProduct = item.productId?.trim() ?? "";
+    const itemCatalog = item.catalogId?.trim() ?? "";
+    if (itemProduct && itemProduct === id) return true;
+    if (catalogId && itemCatalog && itemCatalog === catalogId) return true;
+    if (catalogId && itemProduct && itemProduct === catalogId) return true;
+    return false;
+  });
+}
+
 export function matchDeal(state: AppState, productId: string, now: number): DealMatch | null {
-  if (onShoppingList(state, productId)) return "cart";
+  if (dealInCart(state, productId)) return "cart";
   const forecast = forecastFor(state, productId, now);
   if (forecast && (forecast.status === "in_stock" || forecast.status === "running_low")) return "stock";
   if (purchasesOf(state, productId).length > 0) return "history";
@@ -120,49 +168,85 @@ export function publishable(offer: RadarOffer): PublicDeal {
     regularCents: offer.regularCents,
     currency: offer.currency,
     updatedAt: offer.updatedAt,
+    unit: offer.unit,
+    validUntil: offer.validUntil,
   };
 }
 
 export function catalogOffers(state: AppState, now: number): RadarOffer[] {
   const center = mapCenter(state);
-  const radiusKm = state.settings.radiusMeters / 1000;
-  const stores = new Map(storesOnMap(state).map((store) => [store.id, store]));
   const updatedAt = new Date(now).toISOString();
   const offers: RadarOffer[] = [];
+  let missed = 0;
+  let moved = 0;
   for (const deal of activeDeals(state, now)) {
     if (!isRadarProduct(deal.productId)) continue;
-    const store = stores.get(deal.storeId);
-    if (!store || store.lat == null || store.lng == null) continue;
-    const km = haversineKm(center, { lat: store.lat, lng: store.lng });
-    if (km > radiusKm + 0.05) continue;
+    if (deal.validTo && Date.parse(deal.validTo) < now) {
+      missed += 1;
+      continue;
+    }
+    const placed = placeDealStore(state, deal.storeId);
+    if (!placed || placed.store.lat == null || placed.store.lng == null) {
+      missed += 1;
+      continue;
+    }
+    if (placed.fallback) moved += 1;
+    const store = placed.store;
+    const lat = store.lat;
+    const lng = store.lng;
+    if (lat == null || lng == null) {
+      missed += 1;
+      continue;
+    }
+    const product = state.products.find((entry) => entry.id === deal.productId);
+    const km = haversineKm(center, { lat, lng });
     const card = publicDeal({
       country: state.settings.country,
-      lat: store.lat,
-      lng: store.lng,
+      lat,
+      lng,
       storeName: store.name,
       productId: deal.productId,
-      promoCents: toCents(deal.promo),
-      regularCents: toCents(deal.regular),
+      promoCents: toMinor(deal.promo, deal.currency),
+      regularCents: toMinor(deal.regular, deal.currency),
       currency: deal.currency,
       updatedAt,
+      unit: product?.unit,
+      validUntil: deal.validTo,
     });
-    if (!card) continue;
-    offers.push({ ...card, storeId: store.id, lat: store.lat, lng: store.lng, km, source: "catalog" });
+    if (!card) {
+      missed += 1;
+      continue;
+    }
+    offers.push({ ...card, storeId: store.id, lat, lng, km, source: "catalog" });
+  }
+  if (!offers.length || moved) {
+    console.info("[radar] catalog", {
+      country: state.settings.country,
+      currency: state.settings.currency,
+      city: mapCenter(state).city,
+      radiusKm: radiusMetersOf(state.settings.radiusMeters) / 1000,
+      kept: offers.length,
+      moved,
+      missed,
+      reason: offers.length ? "branch-fallback" : missed ? "no-branch-in-radius" : "no-catalog-deals",
+    });
   }
   return offers;
 }
 
 export function offersFromPool(state: AppState, cards: PublicDeal[], local: RadarOffer[]): RadarOffer[] {
   const center = mapCenter(state);
-  const radiusKm = state.settings.radiusMeters / 1000;
+  const radiusKm = radiusMetersOf(state.settings.radiusMeters) / 1000;
   const known = new Set(local.map((offer) => `${offer.storeName.toLowerCase()}|${offer.productId}`));
   const stores = storesOnMap(state).filter((store) => store.lat != null && store.lng != null);
   const extra: RadarOffer[] = [];
   for (const card of cards) {
     const key = `${card.storeName.toLowerCase()}|${card.productId}`;
     if (known.has(key)) continue;
+    if (card.validUntil && Date.parse(card.validUntil) < Date.now()) continue;
     const named = stores
       .filter((store) => store.lat != null && store.lng != null && store.name.toLowerCase() === card.storeName.toLowerCase())
+      .filter((store) => haversineKm(center, { lat: store.lat!, lng: store.lng! }) <= radiusKm + 0.05)
       .sort(
         (a, b) =>
           haversineKm({ lat: card.areaLat, lng: card.areaLng }, { lat: a.lat!, lng: a.lng! }) -

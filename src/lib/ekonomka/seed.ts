@@ -146,6 +146,7 @@ export function buildSeed(options: SeedOptions = {}): AppState {
       anchor: null,
       lastFix: null,
       placeName: place.city,
+      postalCode: "",
       notify: true,
       lowThreshold: 0.75,
       onboarded: options.onboarded ?? false,

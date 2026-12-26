@@ -57,11 +57,11 @@ export function InsightsView() {
   const [tab, setTab] = useState<AnalyticsTab>("category");
   const conceal = household && asMember;
   const visibleSpend = usedCategoryIds(state).filter((id) => state.settings.spendVisible[id] !== false);
-  const visibleSpendCents = visibleSpend.reduce((sum, id) => sum + toCents(categoryNet(state, id, now, conceal)), 0);
-  const activeSpend = visibleSpend.filter((id) => toCents(categoryNet(state, id, now, conceal)) !== 0);
+  const visibleSpendCents = visibleSpend.reduce((sum, id) => sum + toCents(categoryNet(state, id, now, conceal), state.settings.currency), 0);
+  const activeSpend = visibleSpend.filter((id) => toCents(categoryNet(state, id, now, conceal), state.settings.currency) !== 0);
   const listedSpend = !showAllCats && activeSpend.length ? activeSpend : visibleSpend;
   const canFold = activeSpend.length > 0 && activeSpend.length < visibleSpend.length;
-  const shownSpent = conceal ? fromCents(visibleSpendCents) : snap.spent;
+  const shownSpent = conceal ? fromCents(visibleSpendCents, state.settings.currency) : snap.spent;
   const categoryTotal = categories.reduce((sum, row) => sum + Math.max(0, row.value), 0);
   const savingsTotal = savedStores.reduce((sum, row) => sum + row.value, 0);
 
@@ -257,7 +257,7 @@ export function InsightsView() {
                   <li key={item.id} className="min-w-0 text-sm font-bold">
                     <span className="break-words">{name}</span>
                     {shop ? <span className="mt-0.5 block break-words font-semibold text-muted">{shop}</span> : null}
-                    <span className="tabular-nums">{formatMoney(fromCents(cents), receipt.currency)}</span>
+                    <span className="tabular-nums">{formatMoney(fromCents(cents, receipt.currency), receipt.currency)}</span>
                     {item.party ? <span className="mt-0.5 block text-muted">{t(`list.party.${item.party}`)}</span> : null}
                   </li>
                 );
@@ -300,7 +300,7 @@ export function InsightsView() {
         ) : null}
         </>
         )}
-        <p className="mt-2 font-bold">{t("ins.periodFact")} · {formatMoney(fromCents(visibleSpendCents), state.settings.currency)}</p>
+        <p className="mt-2 font-bold">{t("ins.periodFact")} · {formatMoney(fromCents(visibleSpendCents, state.settings.currency), state.settings.currency)}</p>
         <p className="mt-2 text-sm text-muted">{t("money.hideNote")}</p>
       </section>
       <section className="rounded-card bg-accent-soft p-4">

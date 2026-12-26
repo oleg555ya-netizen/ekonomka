@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
 import { fromCents, toCents } from "./ids";
-import type { ListItem, ListParty, ListReason, ListStop, Unit } from "./types";
+import type { CurrencyCode, ListItem, ListParty, ListReason, ListStop, Unit } from "./types";
 
 const UNITS = new Set<Unit>(["pcs", "pack", "kg", "g", "l", "ml", "oz", "lb"]);
 const PARTIES = new Set<ListParty>(["home", "wife", "mom"]);
@@ -22,6 +22,9 @@ export type PlanWire = {
   categoryLabel: string;
   unit: Unit | "";
   catalogId: string;
+  separate: boolean;
+  held: boolean;
+  leaveOut: boolean;
   inCart: boolean;
   checked: boolean;
   reason: ListReason;
@@ -46,7 +49,7 @@ function qtyOf(value: unknown) {
   return Math.min(10_000, Math.round(n * 1000) / 1000);
 }
 
-export function itemToWire(item: ListItem, removed = false): PlanWire {
+export function itemToWire(item: ListItem, removed = false, currency?: CurrencyCode): PlanWire {
   const unit = item.unit && UNITS.has(item.unit) ? item.unit : "";
   const reason = REASONS.has(item.reason) ? item.reason : "manual";
   return {
@@ -54,14 +57,17 @@ export function itemToWire(item: ListItem, removed = false): PlanWire {
     productId: clip(item.productId, 80),
     customName: clip(item.customName, 120),
     quantity: qtyOf(item.quantity),
-    paidCents: toCents(item.paidUnit),
-    regularCents: item.regularUnit == null ? null : toCents(item.regularUnit),
+    paidCents: toCents(item.paidUnit, currency),
+    regularCents: item.regularUnit == null ? null : toCents(item.regularUnit, currency),
     priceUnset: item.priceUnset === true,
     targetStoreId: clip(item.targetStoreId, 80),
     categoryId: clip(item.categoryId, 80),
     categoryLabel: clip(item.categoryLabel, 40),
     unit,
     catalogId: clip(item.catalogId, 80),
+    separate: item.separate === true,
+    held: item.held === true,
+    leaveOut: item.leaveOut === true,
     inCart: item.inCart === true,
     checked: item.checked === true,
     reason,
@@ -85,6 +91,9 @@ function removedWire(id: string): PlanWire {
     categoryLabel: "",
     unit: "",
     catalogId: "",
+    separate: false,
+    held: false,
+    leaveOut: false,
     inCart: false,
     checked: false,
     reason: "manual",
@@ -94,8 +103,8 @@ function removedWire(id: string): PlanWire {
   };
 }
 
-export function householdPlanRows(list: ListItem[], known: Iterable<string>) {
-  const rows = list.map((item) => itemToWire(item)).filter((row) => row.id);
+export function householdPlanRows(list: ListItem[], known: Iterable<string>, currency?: CurrencyCode) {
+  const rows = list.map((item) => itemToWire(item, false, currency)).filter((row) => row.id);
   const alive = new Set(rows.map((row) => row.id));
   for (const id of known) {
     const clean = clip(id, 80);
@@ -104,20 +113,23 @@ export function householdPlanRows(list: ListItem[], known: Iterable<string>) {
   return rows.slice(0, 300);
 }
 
-export function wireToItem(row: PlanWire): ListItem {
+export function wireToItem(row: PlanWire, currency?: CurrencyCode): ListItem {
   return {
     id: row.id,
     productId: row.productId || undefined,
     customName: row.customName || undefined,
     quantity: row.quantity,
-    paidUnit: fromCents(row.paidCents),
+    paidUnit: fromCents(row.paidCents, currency),
     priceUnset: row.priceUnset || undefined,
-    regularUnit: row.regularCents == null ? null : fromCents(row.regularCents),
+    regularUnit: row.regularCents == null ? null : fromCents(row.regularCents, currency),
     targetStoreId: row.targetStoreId || undefined,
     categoryId: row.categoryId || undefined,
     categoryLabel: row.categoryLabel || undefined,
     unit: row.unit || undefined,
     catalogId: row.catalogId || undefined,
+    separate: row.separate || undefined,
+    held: row.held || undefined,
+    leaveOut: row.leaveOut || undefined,
     inCart: row.inCart,
     checked: row.checked,
     reason: row.reason,
@@ -126,20 +138,54 @@ export function wireToItem(row: PlanWire): ListItem {
   };
 }
 
-export function mergeHouseholdPlan(local: ListItem[], remote: PlanWire[]) {
+function samePlan(left: ListItem, right: ListItem) {
+  if (left.separate || right.separate) return false;
+  if (left.categoryId === "return" || left.categoryId === "deposit" || right.categoryId === "return" || right.categoryId === "deposit") return false;
+  if (left.catalogId && right.catalogId) return left.catalogId === right.catalogId;
+  if (left.productId && right.productId) return left.productId === right.productId;
+  const leftName = left.customName?.trim().toLowerCase() ?? "";
+  const rightName = right.customName?.trim().toLowerCase() ?? "";
+  return Boolean(leftName && rightName && leftName === rightName && !left.catalogId && !right.catalogId && !left.productId && !right.productId);
+}
+
+function collapseSharedPlan(items: ListItem[]) {
+  const kept: ListItem[] = [];
+  const dropped: string[] = [];
+  for (const item of items) {
+    const index = kept.findIndex((other) => samePlan(other, item));
+    if (index < 0) {
+      kept.push({ ...item });
+      continue;
+    }
+    const twin = kept[index];
+    if (!twin) continue;
+    const quantity = Math.max(twin.quantity, item.quantity);
+    kept[index] = {
+      ...twin,
+      quantity: Number.isFinite(quantity) && quantity > 0 ? Math.round(quantity * 1000) / 1000 : twin.quantity,
+      unit: twin.unit ?? item.unit,
+      held: twin.held || item.held,
+      leaveOut: twin.leaveOut || item.leaveOut,
+    };
+    if (item.id && item.id !== twin.id) dropped.push(item.id);
+  }
+  return { items: kept, dropped };
+}
+
+export function mergeHouseholdPlan(local: ListItem[], remote: PlanWire[], currency?: CurrencyCode) {
   const map = new Map(local.map((item) => [item.id, item]));
   for (const row of remote) {
     if (!row.id) continue;
     if (row.removed) map.delete(row.id);
-    else map.set(row.id, wireToItem(row));
+    else map.set(row.id, wireToItem(row, currency));
   }
-  return [...map.values()];
+  return collapseSharedPlan([...map.values()]);
 }
 
-export function planSignature(list: ListItem[]) {
+export function planSignature(list: ListItem[], currency?: CurrencyCode) {
   return list
     .map((item) =>
-      [item.id, item.quantity, toCents(item.paidUnit), item.inCart ? 1 : 0, item.checked ? 1 : 0, item.reason, item.party ?? "", item.categoryId ?? "", item.categoryLabel ?? "", item.stop ?? ""].join(":"),
+      [item.id, item.quantity, item.unit ?? "", toCents(item.paidUnit, currency), item.inCart ? 1 : 0, item.checked ? 1 : 0, item.reason, item.party ?? "", item.categoryId ?? "", item.categoryLabel ?? "", item.stop ?? "", item.separate ? 1 : 0, item.held ? 1 : 0, item.leaveOut ? 1 : 0].join(":"),
     )
     .sort()
     .join("|");
@@ -165,6 +211,9 @@ function asWire(input: unknown): PlanWire | null {
     categoryLabel: clip(raw.categoryLabel, 40),
     unit,
     catalogId: clip(raw.catalogId, 80),
+    separate: raw.separate === true,
+    held: raw.held === true,
+    leaveOut: raw.leaveOut === true,
     inCart: raw.inCart === true,
     checked: raw.checked === true,
     reason,

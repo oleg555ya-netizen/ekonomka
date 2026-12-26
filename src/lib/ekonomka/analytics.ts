@@ -1,4 +1,4 @@
-import { AFFILIATES, alignedPlace, branchIdFor, locateStores, regionById, withBranches } from "./catalog";
+import { AFFILIATES, alignedPlace, branchIdFor, chainKey, locateStores, regionById, withBranches } from "./catalog";
 import { clamp, fromCents, lineCents, normalizeName, round2, toCents } from "./ids";
 import { isPlannedReturn } from "./quick-catalog";
 import {
@@ -38,11 +38,11 @@ export type BudgetSnapshot = {
   daily: number;
 };
 
-export function lineSaved(paidUnit: number, regularUnit: number | null, quantity: number) {
+export function lineSaved(paidUnit: number, regularUnit: number | null, quantity: number, currency?: CurrencyCode) {
   if (regularUnit == null || !Number.isFinite(quantity)) return 0;
-  const diff = toCents(regularUnit) - toCents(paidUnit);
+  const diff = toCents(regularUnit, currency) - toCents(paidUnit, currency);
   if (diff <= 0) return 0;
-  return fromCents(Math.round(diff * quantity));
+  return fromCents(Math.round(diff * quantity), currency);
 }
 
 export function receiptPaid(receipt: Receipt) {
@@ -65,20 +65,21 @@ function budgetWindow(state: AppState, now: number) {
 }
 
 function periodFlow(state: AppState, start: Date, end: Date, mode: "live" | "close") {
+  const currency = state.settings.currency;
   let spent = 0;
   let income = 0;
   for (const receipt of state.receipts) {
     if (!inPeriod(receipt.purchasedAt, start, end)) continue;
-    spent += toCents(receiptAmountToBase(receiptPaid(receipt), receipt, state.settings.currency));
+    spent += toCents(receiptAmountToBase(receiptPaid(receipt), receipt, currency), currency);
   }
   for (const entry of state.ledger ?? []) {
     if (!inPeriod(entry.createdAt, start, end)) continue;
-    const amount = toCents(entry.netAmount);
+    const amount = toCents(entry.netAmount, currency);
     if (entry.entryType === "EXPENSE" && (mode === "close" || entry.categoryId !== "groceries")) spent += amount;
     if (entry.entryType === "REFUND") spent -= amount;
     if (entry.entryType === "INCOME") income += amount;
   }
-  return { spent: fromCents(spent), income: fromCents(income) };
+  return { spent: fromCents(spent, currency), income: fromCents(income, currency) };
 }
 
 export function budgetSnapshot(state: AppState, now: number): BudgetSnapshot {
@@ -88,21 +89,22 @@ export function budgetSnapshot(state: AppState, now: number): BudgetSnapshot {
   const from = today.getTime() < startOfDay(start).getTime() ? startOfDay(start) : today;
   const daysLeft = from.getTime() > startOfDay(end).getTime() ? 1 : Math.max(1, daysInclusive(from, end));
   const { spent, income } = periodFlow(state, start, end, "live");
-  const base = fromCents(Math.round(toCents(state.settings.monthlyBudget) * factor));
-  const rollover = fromCents(state.settings.rolloverEnabled ? toCents(state.settings.rolloverIn) : 0);
-  const total = fromCents(toCents(base) + toCents(rollover) + toCents(income));
-  const cart = fromCents(state.list.reduce((sum, item) => sum + (item.priceUnset || isPlannedReturn(item) ? 0 : lineCents(item.paidUnit, item.quantity)), 0));
-  const back = fromCents(state.list.reduce((sum, item) => sum + (!isPlannedReturn(item) || item.priceUnset ? 0 : lineCents(item.paidUnit, item.quantity)), 0));
-  const spentCents = toCents(spent);
-  const freeCents = toCents(total) - spentCents - toCents(cart) + toCents(back);
-  const available = fromCents(freeCents);
-  const daily = fromCents(freeCents > 0 ? Math.round(freeCents / daysLeft) : 0);
+  const currency = state.settings.currency;
+  const base = fromCents(Math.round(toCents(state.settings.monthlyBudget, currency) * factor), currency);
+  const rollover = fromCents(state.settings.rolloverEnabled ? toCents(state.settings.rolloverIn, currency) : 0, currency);
+  const total = fromCents(toCents(base, currency) + toCents(rollover, currency) + toCents(income, currency), currency);
+  const cart = fromCents(state.list.reduce((sum, item) => sum + (item.priceUnset || isPlannedReturn(item) ? 0 : lineCents(item.paidUnit, item.quantity, currency)), 0), currency);
+  const back = fromCents(state.list.reduce((sum, item) => sum + (!isPlannedReturn(item) || item.priceUnset ? 0 : lineCents(item.paidUnit, item.quantity, currency)), 0), currency);
+  const spentCents = toCents(spent, currency);
+  const freeCents = toCents(total, currency) - spentCents - toCents(cart, currency) + toCents(back, currency);
+  const available = fromCents(freeCents, currency);
+  const daily = fromCents(freeCents > 0 ? Math.round(freeCents / daysLeft) : 0, currency);
   let saved = 0;
   for (const receipt of state.receipts) {
     if (!inPeriod(receipt.purchasedAt, start, end)) continue;
-    saved += toCents(receiptAmountToBase(receiptSaved(receipt), receipt, state.settings.currency));
+    saved += toCents(receiptAmountToBase(receiptSaved(receipt), receipt, currency), currency);
   }
-  return { start, end, daysLeft, daysTotal, base, rollover, total, spent: fromCents(spentCents), cart, back, saved: fromCents(saved), available, daily };
+  return { start, end, daysLeft, daysTotal, base, rollover, total, spent: fromCents(spentCents, currency), cart, back, saved: fromCents(saved, currency), available, daily };
 }
 
 export function settlePeriods(state: AppState, now = Date.now()): AppState {
@@ -126,17 +128,17 @@ export function settlePeriods(state: AppState, now = Date.now()): AppState {
   const anchorDate = parseDayKey(settings.budgetAnchor) ?? window.start;
   const opened = resolveBudgetWindow({ now: anchorDate, startDay, span, anchor: settings.budgetAnchor, rangeEnd: null });
   if (opened.start.getTime() === window.start.getTime()) return state;
-  let closed = toCents(settings.closedNetSavingsAmount || 0);
+  let closed = toCents(settings.closedNetSavingsAmount || 0, settings.currency);
   let cursor = opened.start;
   let guard = 0;
   while (cursor < window.start && guard < 36) {
     const slice = resolveBudgetWindow({ now: cursor, startDay, span, anchor: dayKey(cursor), rangeEnd: null });
     const flow = periodFlow(state, slice.start, slice.end, "close");
     const budget =
-      Math.round(toCents(settings.monthlyBudget) * slice.factor) +
-      (settings.rolloverEnabled && guard === 0 ? toCents(settings.rolloverIn) : 0) +
-      toCents(flow.income);
-    closed += Math.max(0, budget - toCents(flow.spent));
+      Math.round(toCents(settings.monthlyBudget, settings.currency) * slice.factor) +
+      (settings.rolloverEnabled && guard === 0 ? toCents(settings.rolloverIn, settings.currency) : 0) +
+      toCents(flow.income, settings.currency);
+    closed += Math.max(0, budget - toCents(flow.spent, settings.currency));
     cursor = new Date(slice.end);
     cursor.setDate(cursor.getDate() + 1);
     guard += 1;
@@ -145,7 +147,7 @@ export function settlePeriods(state: AppState, now = Date.now()): AppState {
     ...state,
     settings: {
       ...settings,
-      closedNetSavingsAmount: fromCents(closed),
+      closedNetSavingsAmount: fromCents(closed, settings.currency),
       budgetAnchor: dayKey(anchor),
       lastSettledPeriodStart: anchor.toISOString(),
       rolloverIn: 0,
@@ -163,14 +165,14 @@ function startOf(now: number) {
 function closeOnce(state: AppState, start: Date, end: Date, factor: number, key: string): AppState {
   const flow = periodFlow(state, start, end, "close");
   const budget =
-    Math.round(toCents(state.settings.monthlyBudget) * factor) +
-    (state.settings.rolloverEnabled ? toCents(state.settings.rolloverIn) : 0) +
-    toCents(flow.income);
+    Math.round(toCents(state.settings.monthlyBudget, state.settings.currency) * factor) +
+    (state.settings.rolloverEnabled ? toCents(state.settings.rolloverIn, state.settings.currency) : 0) +
+    toCents(flow.income, state.settings.currency);
   return {
     ...state,
     settings: {
       ...state.settings,
-      closedNetSavingsAmount: fromCents(toCents(state.settings.closedNetSavingsAmount || 0) + Math.max(0, budget - toCents(flow.spent))),
+      closedNetSavingsAmount: fromCents(toCents(state.settings.closedNetSavingsAmount || 0, state.settings.currency) + Math.max(0, budget - toCents(flow.spent, state.settings.currency)), state.settings.currency),
       lastSettledPeriodStart: key,
       rolloverIn: 0,
       rolloverPending: false,
@@ -185,9 +187,10 @@ function itemSpend(state: AppState, item: Receipt["items"][number]): string {
 }
 
 function receiptShareCents(state: AppState, receipt: Receipt, categoryId: string) {
-  const moved = receipt.items.reduce((sum, item) => sum + (itemSpend(state, item) === "groceries" ? 0 : lineCents(item.paidUnit, item.quantity)), 0);
-  if (categoryId === "groceries") return Math.max(0, toCents(receiptPaid(receipt)) - moved);
-  return receipt.items.reduce((sum, item) => sum + (itemSpend(state, item) === categoryId ? lineCents(item.paidUnit, item.quantity) : 0), 0);
+  const currency = receipt.currency;
+  const moved = receipt.items.reduce((sum, item) => sum + (itemSpend(state, item) === "groceries" ? 0 : lineCents(item.paidUnit, item.quantity, currency)), 0);
+  if (categoryId === "groceries") return Math.max(0, toCents(receiptPaid(receipt), currency) - moved);
+  return receipt.items.reduce((sum, item) => sum + (itemSpend(state, item) === categoryId ? lineCents(item.paidUnit, item.quantity, currency) : 0), 0);
 }
 
 export function categoryReceiptRows(state: AppState, categoryId: string, now: number) {
@@ -197,7 +200,7 @@ export function categoryReceiptRows(state: AppState, categoryId: string, now: nu
     if (!inPeriod(receipt.purchasedAt, start, end)) continue;
     for (const item of receipt.items) {
       if (itemSpend(state, item) !== categoryId) continue;
-      rows.push({ receipt, item, cents: lineCents(item.paidUnit, item.quantity) });
+      rows.push({ receipt, item, cents: lineCents(item.paidUnit, item.quantity, receipt.currency) });
     }
   }
   return rows;
@@ -210,15 +213,15 @@ export function categoryNet(state: AppState, categoryId: string, now: number, co
     if (!inPeriod(receipt.purchasedAt, start, end)) continue;
     const share = receiptShareCents(state, receipt, categoryId);
     if (share <= 0) continue;
-    cents += toCents(receiptAmountToBase(fromCents(share), receipt, state.settings.currency));
+    cents += toCents(receiptAmountToBase(fromCents(share, receipt.currency), receipt, state.settings.currency), state.settings.currency);
   }
   for (const entry of state.ledger ?? []) {
     if (entry.categoryId !== categoryId || !inPeriod(entry.createdAt, start, end)) continue;
     if (conceal && entry.hiddenFromHousehold) continue;
-    if (entry.entryType === "EXPENSE") cents += toCents(entry.netAmount);
-    if (entry.entryType === "REFUND") cents -= toCents(entry.netAmount);
+    if (entry.entryType === "EXPENSE") cents += toCents(entry.netAmount, state.settings.currency);
+    if (entry.entryType === "REFUND") cents -= toCents(entry.netAmount, state.settings.currency);
   }
-  return fromCents(cents);
+  return fromCents(cents, state.settings.currency);
 }
 
 export function visibleLedger(state: AppState, categoryId: string, conceal = false, now = Date.now()) {
@@ -347,8 +350,7 @@ export function activeDeals(state: AppState, now: number): Deal[] {
   const country = state.settings.country || region.countries[0]!.id;
   const currency = region.countries.find((item) => item.id === country)?.currency ?? region.currency;
   const pool = state.stores.filter((store) => store.country === country);
-  const preferred = pool.filter((store) => store.preferred);
-  const choices = preferred.length ? preferred : pool;
+  const choices = pool.filter((store) => store.preferred);
   if (!choices.length) {
     dealCache.set(state, { day, deals: [] });
     return [];
@@ -415,6 +417,12 @@ export function mapCenter(state: AppState) {
   const placeName = (same ? fix?.placeName || state.settings.placeName : state.settings.placeName) || "";
   const coords = state.settings.anchor ?? (same && fix ? { lat: fix.lat, lng: fix.lng } : null);
   const aligned = alignedPlace(country, placeName, coords);
+  if (Number.isFinite(aligned.lat) && Number.isFinite(aligned.lng)) {
+    return { lat: aligned.lat, lng: aligned.lng, city: aligned.city };
+  }
+  if (coords && Number.isFinite(coords.lat) && Number.isFinite(coords.lng)) {
+    return { lat: coords.lat, lng: coords.lng, city: aligned.city };
+  }
   return { lat: aligned.lat, lng: aligned.lng, city: aligned.city };
 }
 
@@ -423,6 +431,40 @@ export function storesOnMap(state: AppState) {
   const country = state.settings.country;
   const local = state.stores.filter((store) => store.country === country);
   return withBranches(locateStores(local, place), place);
+}
+
+/** Stores the user turned on in settings. Branches keep the parent choice. */
+export function storeChosen(state: AppState, storeId: string, storeName = "") {
+  const chosen = state.stores.filter((store) => store.country === state.settings.country && store.preferred);
+  if (!chosen.length) return false;
+  const root = storeId.split("~")[0] ?? storeId;
+  if (chosen.some((store) => store.id === root || store.id === storeId)) return true;
+  const key = storeName ? chainKey(storeName) : "";
+  return Boolean(key) && chosen.some((store) => chainKey(store.name) === key);
+}
+
+export function hasChosenStores(state: AppState) {
+  return state.stores.some((store) => store.country === state.settings.country && store.preferred);
+}
+
+function sameStore(storeId: string, other: string | null | undefined) {
+  if (!other) return false;
+  const root = storeId.split("~")[0] ?? storeId;
+  const otherRoot = other.split("~")[0] ?? other;
+  return other === storeId || other === root || otherRoot === root;
+}
+
+/** A shop the household has already used: a receipt, a loyalty card, a coupon, or a planned stop. */
+export function storeUsed(state: AppState, storeId: string) {
+  return state.receipts.some((receipt) => sameStore(storeId, receipt.storeId))
+    || state.loyaltyCards.some((card) => sameStore(storeId, card.storeId))
+    || state.coupons.some((coupon) => sameStore(storeId, coupon.storeId))
+    || state.list.some((item) => sameStore(storeId, item.targetStoreId));
+}
+
+/** Settings favorites, plus shops this household has already used. */
+export function storeMine(state: AppState, storeId: string, storeName = "") {
+  return storeChosen(state, storeId, storeName) || storeUsed(state, storeId);
 }
 
 export function nearby(state: AppState, radiusKm: number) {
@@ -466,9 +508,9 @@ function addCents(totals: Map<string, PeriodRow & { cents: number }>, id: string
   totals.set(id, row);
 }
 
-function finishCents(totals: Map<string, PeriodRow & { cents: number }>) {
+function finishCents(totals: Map<string, PeriodRow & { cents: number }>, currency: CurrencyCode) {
   return [...totals.values()]
-    .map((row) => ({ id: row.id, value: fromCents(row.cents), count: round2(row.count) }))
+    .map((row) => ({ id: row.id, value: fromCents(row.cents, currency), count: round2(row.count) }))
     .filter((row) => row.value !== 0 || row.count > 0)
     .sort((a, b) => b.value - a.value || b.count - a.count);
 }
@@ -501,7 +543,7 @@ export function periodSpendBy(state: AppState, now: number, key: "category" | "s
   const currency = state.settings.currency;
   for (const receipt of state.receipts) {
     if (!inPeriod(receipt.purchasedAt, start, end)) continue;
-    const paid = toCents(receiptAmountToBase(receiptPaid(receipt), receipt, currency));
+    const paid = toCents(receiptAmountToBase(receiptPaid(receipt), receipt, currency), currency);
     const lines = receipt.items.reduce((sum, item) => sum + item.quantity, 0);
     if (key === "store") {
       addCents(totals, receipt.storeId || "none", paid, lines);
@@ -515,7 +557,7 @@ export function periodSpendBy(state: AppState, now: number, key: "category" | "s
       const product = state.products.find((entry) => entry.id === item.productId);
       return {
         id: catalogCategory(product?.categoryId),
-        weight: Math.max(0, toCents(receiptAmountToBase(item.paidUnit * item.quantity, receipt, currency))),
+        weight: Math.max(0, toCents(receiptAmountToBase(item.paidUnit * item.quantity, receipt, currency), currency)),
         count: item.quantity,
       };
     });
@@ -527,7 +569,7 @@ export function periodSpendBy(state: AppState, now: number, key: "category" | "s
   const adjustments: { id: string; cents: number }[] = [];
   for (const entry of state.ledger ?? []) {
     if (!inPeriod(entry.createdAt, start, end) || entry.entryType === "INCOME") continue;
-    const amount = toCents(entry.netAmount);
+    const amount = toCents(entry.netAmount, currency);
     const grocery = !entry.categoryId || entry.categoryId === "groceries";
     if (entry.entryType === "EXPENSE" && grocery) continue;
     if (entry.entryType === "REFUND" && grocery) {
@@ -552,27 +594,28 @@ export function periodSpendBy(state: AppState, now: number, key: "category" | "s
   if (key !== "category") {
     if (groceryRefund) addCents(totals, "none", -groceryRefund, 0);
   }
-  return finishCents(totals);
+  return finishCents(totals, currency);
 }
 
 export function savingsByStore(state: AppState, now: number): PeriodRow[] {
   const { start, end } = budgetWindow(state, now);
   const totals = new Map<string, PeriodRow & { cents: number }>();
+  const currency = state.settings.currency;
   for (const receipt of state.receipts) {
     if (!inPeriod(receipt.purchasedAt, start, end)) continue;
     let saved = 0;
     let count = 0;
     for (const item of receipt.items) {
-      const line = item.regularUnit != null ? lineSaved(item.paidUnit, item.regularUnit, item.quantity) : Math.max(0, Number.isFinite(item.saved) ? item.saved : 0);
+      const line = item.regularUnit != null ? lineSaved(item.paidUnit, item.regularUnit, item.quantity, receipt.currency) : Math.max(0, Number.isFinite(item.saved) ? item.saved : 0);
       if (line <= 0) continue;
-      saved += toCents(line);
+      saved += toCents(line, receipt.currency);
       count += item.quantity;
     }
-    const amount = toCents(receiptAmountToBase(fromCents(saved), receipt, state.settings.currency));
+    const amount = toCents(receiptAmountToBase(fromCents(saved, receipt.currency), receipt, currency), currency);
     if (amount <= 0) continue;
     addCents(totals, receipt.storeId || "none", amount, count);
   }
-  return finishCents(totals);
+  return finishCents(totals, currency);
 }
 
 export function topSavedProducts(state: AppState, now: number) {
@@ -587,7 +630,7 @@ export function topSavedProducts(state: AppState, now: number) {
     }
   }
   return [...totals.entries()]
-    .map(([id, value]) => ({ id, value: round2(value) }))
+    .map(([id, value]) => ({ id, value: round2(value, state.settings.currency) }))
     .sort((a, b) => b.value - a.value)
     .slice(0, 5);
 }
@@ -641,13 +684,13 @@ export function listItemName(state: AppState, item: { productId?: string; custom
   return productLabel(product, t);
 }
 
-export function savingsOnLine(paidUnit: number, regularUnit: number | null, quantity: number) {
-  return lineSaved(paidUnit, regularUnit, quantity);
+export function savingsOnLine(paidUnit: number, regularUnit: number | null, quantity: number, currency?: CurrencyCode) {
+  return lineSaved(paidUnit, regularUnit, quantity, currency);
 }
 
 export function dealToBase(deal: Deal, base: CurrencyCode) {
   return {
-    promo: round2(toBase(deal.promo, deal.currency, base)),
-    regular: round2(toBase(deal.regular, deal.currency, base)),
+    promo: round2(toBase(deal.promo, deal.currency, base), base),
+    regular: round2(toBase(deal.regular, deal.currency, base), base),
   };
 }

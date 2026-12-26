@@ -20,11 +20,12 @@ import { Cash, StoreMark, buzz } from "./ui";
 
 function cheaperForHousehold(state: Parameters<typeof suggestPrice>[0], deal: Parameters<typeof dealToBase>[0]) {
   const prices = dealToBase(deal, state.settings.currency);
-  const promo = toCents(prices.promo);
-  const regular = toCents(prices.regular);
+  const currency = state.settings.currency;
+  const promo = toCents(prices.promo, currency);
+  const regular = toCents(prices.regular, currency);
   if (promo <= 0 || promo >= regular) return false;
   const last = suggestPrice(state, deal.productId);
-  if (last.paid > 0) return promo < toCents(last.paid);
+  if (last.paid > 0) return promo < toCents(last.paid, currency);
   const product = state.products.find((item) => item.id === deal.productId);
   if (!product?.categoryId) return false;
   return state.products.some((item) => item.id !== deal.productId && item.categoryId === product.categoryId && purchasesOf(state, item.id).length > 0);

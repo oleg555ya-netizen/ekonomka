@@ -4,7 +4,7 @@ import { deleteState, loadState, saveState } from "./persist";
 import { buildFirstLaunch, buildSeed } from "./seed";
 import { adoptLanguage } from "./i18n";
 import { settlePeriods } from "./analytics";
-import { applyStoredTestTier, upgradeState } from "./upgrade";
+import { applyStoredTestTier, radiusMetersOf, upgradeState } from "./upgrade";
 import { chooseCountry, convertCurrency } from "./mutate";
 import { householdPlanRows, mergeHouseholdPlan, planSignature, pullHouseholdPlan, pushHouseholdPlan } from "./household-plan";
 import type { AppState, ListItem } from "./types";
@@ -64,6 +64,7 @@ function carryGuestSettings(remote: AppState): AppState {
         anchor: guest.settings.anchor,
         lastFix: guest.settings.lastFix,
         placeName: guest.settings.placeName,
+        postalCode: guest.settings.postalCode || "",
       },
     };
   }
@@ -80,11 +81,12 @@ function carryGuestSettings(remote: AppState): AppState {
         regionSet: true,
         unitSystem: guest.settings.unitSystem,
         budgetStartDay: guest.settings.budgetStartDay,
-        radiusMeters: guest.settings.radiusMeters > 0 ? guest.settings.radiusMeters : next.settings.radiusMeters,
-        searchRadiusKm: (guest.settings.radiusMeters > 0 ? guest.settings.radiusMeters : next.settings.radiusMeters) / 1000,
+        radiusMeters: radiusMetersOf(guest.settings.radiusMeters > 0 ? guest.settings.radiusMeters : next.settings.radiusMeters),
+        searchRadiusKm: radiusMetersOf(guest.settings.radiusMeters > 0 ? guest.settings.radiusMeters : next.settings.radiusMeters) / 1000,
         anchor: guest.settings.lastFix?.country === next.settings.country ? guest.settings.anchor : next.settings.anchor,
         lastFix: guest.settings.lastFix?.country === next.settings.country ? guest.settings.lastFix : next.settings.lastFix,
         placeName: guest.settings.lastFix?.country === next.settings.country ? guest.settings.placeName : next.settings.placeName,
+        postalCode: guest.settings.lastFix?.country === next.settings.country ? guest.settings.postalCode || "" : next.settings.postalCode || "",
       },
     };
   }
@@ -212,13 +214,16 @@ export function CartProvider({ children }: { children: ReactNode }) {
       try {
         const remote = await pullHouseholdPlan();
         if (stop || !remote.ok) return;
-        const next = mergeHouseholdPlan(listRef.current, remote.items);
-        if (planSignature(listRef.current) !== planSignature(next)) {
+        const currency = state?.settings.currency;
+        const merged = mergeHouseholdPlan(listRef.current, remote.items, currency);
+        const next = merged.items;
+        if (planSignature(listRef.current, currency) !== planSignature(next, currency)) {
           setState((current) => (current ? { ...current, list: next } : current));
         }
         planReady.current = true;
-        if (pushAfter) {
-          const rows = householdPlanRows(next, planKnown.current);
+        if (pushAfter || merged.dropped.length) {
+          const known = new Set([...next.map((item) => item.id), ...merged.dropped]);
+          const rows = householdPlanRows(next, known, currency);
           planKnown.current = new Set(next.map((item) => item.id));
           await pushHouseholdPlan({ data: { items: rows } });
         }
@@ -240,7 +245,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!ready || !state || mode !== "user" || !state.settings.consentData || !planReady.current) return;
-    const rows = householdPlanRows(state.list, planKnown.current);
+    const rows = householdPlanRows(state.list, planKnown.current, state.settings.currency);
     const handle = window.setTimeout(() => {
       planKnown.current = new Set(state.list.map((item) => item.id));
       void pushHouseholdPlan({ data: { items: rows } }).catch(() => undefined);

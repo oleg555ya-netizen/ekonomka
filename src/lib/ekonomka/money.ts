@@ -33,6 +33,23 @@ export function minorDigits(currency: CurrencyCode) {
   return MINOR_DIGITS[currency] ?? 2;
 }
 
+export function toMinor(amount: number, currency: CurrencyCode) {
+  if (!Number.isFinite(amount)) return 0;
+  return Math.round(amount * 10 ** minorDigits(currency));
+}
+
+export function fromMinor(minor: number, currency: CurrencyCode) {
+  if (!Number.isFinite(minor)) return 0;
+  return Math.round(minor) / 10 ** minorDigits(currency);
+}
+
+/** Convert an integer minor amount into another currency, still as whole minor units. */
+export function convertMinor(minor: number, from: CurrencyCode, to: CurrencyCode) {
+  if (!Number.isFinite(minor)) return 0;
+  if (from === to) return Math.round(minor);
+  return toMinor(toBase(fromMinor(minor, from), from, to), to);
+}
+
 /** Fixed euro adoption rate: 1 EUR = 1.95583 BGN. Result is whole euro cents. */
 export function levToEuro(amount: number) {
   if (!Number.isFinite(amount)) return 0;
@@ -96,13 +113,22 @@ export function formatFullDate(value: Date | string | number, _region?: RegionCo
   }).format(date);
 }
 
-export function formatDistance(km: number, imperial: boolean) {
-  const unit = (key: string) => translate(getLanguage(), key);
-  if (imperial) {
+function formatDecimal(value: number, digits: number) {
+  return value.toLocaleString(activeLocale(), { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+export function formatDistance(km: number, imperial: boolean, unit: DistanceUnit = "auto") {
+  const label = (key: string) => translate(getLanguage(), key);
+  const resolved = unit === "auto" ? (imperial ? "mi" : "km") : unit;
+  if (resolved === "yd") return `${Math.round(km * 1093.6133).toLocaleString(activeLocale())} ${label("unit.yd")}`;
+  if (resolved === "m") return `${Math.round(km * 1000).toLocaleString(activeLocale())} ${label("unit.m")}`;
+  if (resolved === "mi") {
     const miles = km * 0.621371;
-    return miles < 0.2 ? `${Math.round(miles * 1760)} ${unit("unit.yd")}` : `${miles.toFixed(1)} ${unit("unit.mi")}`;
+    if (unit === "auto" && miles < 0.2) return `${Math.round(miles * 1760)} ${label("unit.yd")}`;
+    return `${formatDecimal(miles, 1)} ${label("unit.mi")}`;
   }
-  return km < 1 ? `${Math.round(km * 1000)} ${unit("unit.m")}` : `${km.toFixed(1)} ${unit("unit.km")}`;
+  if (unit === "auto" && km < 1) return `${Math.round(km * 1000)} ${label("unit.m")}`;
+  return `${formatDecimal(km, 1)} ${label("unit.km")}`;
 }
 
 export function prefersMetricDistance(settings: {
@@ -120,18 +146,20 @@ export function formatNearbyDistance(km: number, metric: boolean) {
   const label = translate(getLanguage(), metric ? "unit.km" : "unit.mi");
   const value = metric ? km : km * 0.621371;
   const rounded = value < 10 ? Math.round(value * 10) / 10 : Math.round(value);
-  const text = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+  const text = value < 10 ? formatDecimal(rounded, 1) : String(rounded);
   return `${text} ${label}`;
 }
 
 export function formatRadius(meters: number, unit: DistanceUnit, imperial: boolean) {
   const label = (key: string) => translate(getLanguage(), key);
+  const safe = Number.isFinite(meters) && meters > 0 ? meters : 10_000;
   const resolved = unit === "auto" ? (imperial ? "mi" : "km") : unit;
-  if (resolved === "yd") return `${Math.round(meters * 1.0936133).toLocaleString(activeLocale())} ${label("unit.yd")}`;
-  if (resolved === "mi") return `${(meters / 1609.344).toFixed(2)} ${label("unit.mi")}`;
-  if (resolved === "m") return `${Math.round(meters).toLocaleString(activeLocale())} ${label("unit.m")}`;
-  const km = meters / 1000;
-  return `${Number.isInteger(km) ? km.toFixed(0) : km.toFixed(1)} ${label("unit.km")}`;
+  if (resolved === "yd") return `${Math.round(safe * 1.0936133).toLocaleString(activeLocale())} ${label("unit.yd")}`;
+  if (resolved === "mi") return `${formatDecimal(safe / 1609.344, 2)} ${label("unit.mi")}`;
+  if (resolved === "m") return `${Math.round(safe).toLocaleString(activeLocale())} ${label("unit.m")}`;
+  const km = safe / 1000;
+  const text = Number.isInteger(km) ? km.toLocaleString(activeLocale()) : formatDecimal(km, 1);
+  return `${text} ${label("unit.km")}`;
 }
 
 export function daysInMonth(year: number, monthIndex: number) {

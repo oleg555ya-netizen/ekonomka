@@ -5,10 +5,12 @@ export type GeoResult =
   | { ok: true; fix: GeoFix }
   | { ok: false; reason: "denied" | "unavailable" | "insecure" | "timeout" | "unsupported" };
 
-/** Town name that belongs to this point: a catalog city within 12 km, otherwise the reverse-geocoded locality. */
-export async function resolveLocality(country: string, lat: number, lng: number, lang: string): Promise<string> {
-  const close = nearestCity(country, lat, lng, 12)?.city;
-  if (close) return close;
+export type ResolvedPlace = { city: string; postal: string };
+
+/** Town and postal code for this point: a catalog city within 12 km, otherwise the reverse-geocoded locality. */
+export async function resolvePlace(country: string, lat: number, lng: number, lang: string): Promise<ResolvedPlace> {
+  const close = nearestCity(country, lat, lng, 12);
+  if (close) return { city: close.city, postal: (close.postal || "").trim() };
   try {
     const url = new URL("https://nominatim.openstreetmap.org/reverse");
     url.searchParams.set("format", "jsonv2");
@@ -21,12 +23,17 @@ export async function resolveLocality(country: string, lat: number, lng: number,
       const data = (await response.json()) as { address?: Record<string, string>; name?: string };
       const address = data.address ?? {};
       const name = address.city || address.town || address.village || address.municipality || address.hamlet || data.name || "";
-      if (name.trim()) return name.trim();
+      return { city: name.trim(), postal: (address.postcode || "").trim() };
     }
   } catch {
     /* The point stays usable even when the name lookup cannot run. */
   }
-  return "";
+  return { city: "", postal: "" };
+}
+
+/** Town name that belongs to this point: a catalog city within 12 km, otherwise the reverse-geocoded locality. */
+export async function resolveLocality(country: string, lat: number, lng: number, lang: string): Promise<string> {
+  return (await resolvePlace(country, lat, lng, lang)).city;
 }
 
 export function requestDeviceLocation(): Promise<GeoResult> {

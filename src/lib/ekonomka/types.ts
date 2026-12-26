@@ -160,6 +160,7 @@ export type Settings = {
   anchor: LatLng | null;
   lastFix: LastFix | null;
   placeName: string;
+  postalCode: string;
   notify: boolean;
   lowThreshold: number;
   onboarded: boolean;
@@ -258,6 +259,12 @@ export type ListItem = {
   categoryLabel?: string;
   unit?: Unit;
   catalogId?: string;
+  /** A chosen variety, kept apart from the main line of the same product. */
+  separate?: boolean;
+  /** Left on the plan, but not counted in the budget until put back. */
+  held?: boolean;
+  /** Still on the plan, but left out of this payment. */
+  leaveOut?: boolean;
   inCart: boolean;
   checked: boolean;
   reason: ListReason;

@@ -3,6 +3,12 @@ import { levToEuro, periodContaining } from "./money";
 import { SPEND_IDS, type AppState, type Category, type CurrencyCode, type CustomCategory, type LastFix, type Settings, type SpendId } from "./types";
 
 export const DEFAULT_RADIUS_METERS = 10_000;
+
+/** Saved radius wins. A missing or empty value is 10 km. */
+export function radiusMetersOf(meters: number | null | undefined) {
+  const value = Number(meters);
+  return Number.isFinite(value) && value > 0 ? value : DEFAULT_RADIUS_METERS;
+}
 export const PRIVACY_VERSION = "2026.1";
 export const FREE_OCR_QUOTA = 3;
 
@@ -147,7 +153,7 @@ export function upgradeState(input: AppState): AppState {
   const radiusMeters =
     Number(settings.radiusMeters) > 0
       ? Number(settings.radiusMeters)
-      : !Number.isFinite(legacyKm) || legacyKm === 3
+      : !Number.isFinite(legacyKm) || legacyKm <= 0 || legacyKm === 3
         ? DEFAULT_RADIUS_METERS
         : Math.round(legacyKm * 1000);
   const period = periodContaining(new Date(), settings.budgetStartDay || 1);
@@ -166,7 +172,7 @@ export function upgradeState(input: AppState): AppState {
   const savedName = lastFix && lastFix.country === country ? lastFix.placeName || settings.placeName : settings.placeName;
   const aligned = alignedPlace(country, savedName, anchor ?? (lastFix && lastFix.country === country ? { lat: lastFix.lat, lng: lastFix.lng } : null));
   let placeName = aligned.city || savedName;
-  if (lastFix && lastFix.country === country && placeName) {
+  if (lastFix && lastFix.country === country && placeName && Number.isFinite(aligned.lat) && Number.isFinite(aligned.lng)) {
     anchor = { lat: aligned.lat, lng: aligned.lng };
     lastFix = {
       ...lastFix,
@@ -175,6 +181,8 @@ export function upgradeState(input: AppState): AppState {
       placeName,
       source: aligned.snapped ? "manual" : lastFix.source,
     };
+  } else if (placeName) {
+    placeName = aligned.city || placeName;
   }
   return {
     ...cleaned,
@@ -192,6 +200,7 @@ export function upgradeState(input: AppState): AppState {
       anchor,
       lastFix,
       placeName,
+      postalCode: typeof settings.postalCode === "string" ? settings.postalCode.trim() : "",
       budgetSpan: settings.budgetSpan === 3 || settings.budgetSpan === 6 || settings.budgetSpan === 12 || settings.budgetSpan === "custom" ? settings.budgetSpan : 1,
       budgetAnchor: typeof settings.budgetAnchor === "string" ? settings.budgetAnchor : null,
       budgetRangeEnd: typeof settings.budgetRangeEnd === "string" ? settings.budgetRangeEnd : null,

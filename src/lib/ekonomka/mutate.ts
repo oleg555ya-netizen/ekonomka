@@ -1,3 +1,4 @@
+import { combineQty, inferUnit, parseNamedAmount } from "./amount";
 import { catalogCategory } from "./categories";
 import { CATEGORY_SEEDS, FREE_BANK_LIMIT, FREE_LOYALTY_LIMIT, REGIONS, alignedPlace, citiesFor, locateStores, placeFor, regionById, storesFor } from "./catalog";
 import { clamp, fromCents, lineCents, normalizeName, round2, uid } from "./ids";
@@ -27,7 +28,7 @@ import type {
   LocationSource,
 } from "./types";
 import { HIDEABLE_SPEND } from "./types";
-import { isPro, PRIVACY_VERSION } from "./upgrade";
+import { isPro, PRIVACY_VERSION, radiusMetersOf } from "./upgrade";
 import { lineSaved } from "./analytics";
 import { catalogCanonicalName, categoryForLine, guessGroup, matchQuickName, quickItem } from "./quick-catalog";
 
@@ -265,7 +266,7 @@ export function setHouseholdView(state: AppState, householdView: boolean): AppSt
 
 export function rememberPlace(
   state: AppState,
-  input: { lat: number; lng: number; accuracy?: number | null; source: LocationSource; country?: string; placeName?: string },
+  input: { lat: number; lng: number; accuracy?: number | null; source: LocationSource; country?: string; placeName?: string; postalCode?: string },
 ): AppState {
   const lat = Number(input.lat);
   const lng = Number(input.lng);
@@ -273,6 +274,7 @@ export function rememberPlace(
   const accuracy = Number(input.accuracy);
   const country = input.country || state.settings.country;
   const placeName = input.placeName ?? state.settings.placeName;
+  const postalCode = input.postalCode !== undefined ? input.postalCode.trim() : state.settings.postalCode || "";
   const lastFix: LastFix = {
     lat,
     lng,
@@ -288,6 +290,7 @@ export function rememberPlace(
       ...state.settings,
       anchor: { lat, lng },
       placeName,
+      postalCode,
       lastFix,
     },
   };
@@ -430,10 +433,11 @@ export function chooseCountry(state: AppState, countryId: string): AppState {
       country: found.id,
       regionSet: true,
       unitSystem: state.settings.fresh ? found.unitSystem : state.settings.unitSystem,
-      radiusMeters: next.settings.radiusMeters > 0 ? next.settings.radiusMeters : 10_000,
-      searchRadiusKm: (next.settings.radiusMeters > 0 ? next.settings.radiusMeters : 10_000) / 1000,
+      radiusMeters: radiusMetersOf(next.settings.radiusMeters),
+      searchRadiusKm: radiusMetersOf(next.settings.radiusMeters) / 1000,
       anchor: keepFix ? next.settings.anchor : null,
       placeName: keepFix ? next.settings.placeName : place.city,
+      postalCode: keepFix ? next.settings.postalCode || "" : "",
       lastFix: keepFix
         ? next.settings.lastFix
         : {
@@ -533,6 +537,30 @@ function measureOf(unit: Unit): Measure {
   return "count";
 }
 
+export function matchPlannedItem(
+  list: ListItem[],
+  input: { catalogId?: string; productId?: string; customName?: string },
+) {
+  const key = input.customName?.trim().toLowerCase();
+  const hits = list.filter((item) =>
+    (input.catalogId && item.catalogId === input.catalogId)
+    || (input.productId && item.productId === input.productId)
+    || (key && item.customName?.trim().toLowerCase() === key),
+  );
+  return hits.find((item) => !item.separate) ?? hits[0];
+}
+
+export function addMoreToLine(state: AppState, id: string, quantity: number, unit?: Unit): AppState | null {
+  const item = state.list.find((entry) => entry.id === id);
+  if (!item) return null;
+  const into = item.unit ?? unit ?? "pcs";
+  const extra = combineQty(quantity, unit ?? into, into);
+  if (extra == null) return null;
+  const next = Math.round((item.quantity + extra) * 1000) / 1000;
+  if (!Number.isFinite(next) || next <= 0) return null;
+  return updateListItem(state, id, { quantity: next });
+}
+
 export function addToList(
   state: AppState,
   input: {
@@ -550,20 +578,29 @@ export function addToList(
     catalogId?: string;
     party?: ListItem["party"];
     stop?: ListItem["stop"];
+    /** Leave an existing planned line as it is instead of adding another copy. */
+    skipIfPresent?: boolean;
+    /** Keep this line apart from the same product, for another variety. */
+    asSeparate?: boolean;
   },
 ): AppState {
-  const quantity = Math.max(0.01, input.quantity);
-  const named = !input.catalogId && !input.productId && input.customName ? matchQuickName(input.customName) : undefined;
+  const parsed = input.customName && !input.unit ? parseNamedAmount(input.customName) : null;
+  const customName = (parsed?.name || input.customName)?.trim();
+  const rawQty = parsed?.quantity ?? input.quantity;
+  const quantity = Number.isFinite(rawQty) && rawQty > 0 ? Math.max(0.01, round2(rawQty)) : 1;
+  const named = !input.catalogId && !input.productId && customName ? matchQuickName(customName) : undefined;
   const catalogId = input.catalogId ?? named?.id;
   const categoryId = input.categoryId === "return" || input.categoryId === "deposit"
     ? input.categoryId
-    : catalogCategory(input.categoryId ?? named?.categoryId ?? (input.customName ? guessGroup(input.customName) : undefined));
-  const unit = input.unit ?? named?.unit;
-  const customKey = input.customName?.trim().toLowerCase();
-  const byCatalog = catalogId ? state.list.find((item) => item.catalogId === catalogId) : undefined;
-  const byProduct = !byCatalog && input.productId ? state.list.find((item) => item.productId === input.productId) : undefined;
-  const byName = !byCatalog && !byProduct && customKey ? state.list.find((item) => !item.productId && item.customName?.trim().toLowerCase() === customKey) : undefined;
-  const existing = byCatalog ?? byProduct ?? byName;
+    : catalogCategory(input.categoryId ?? named?.categoryId ?? (customName ? guessGroup(customName) : undefined));
+  const unit = input.unit ?? parsed?.unit ?? named?.unit ?? (customName ? inferUnit(customName) : undefined);
+  const customKey = customName?.toLowerCase();
+  const open = state.list.filter((item) => !item.separate);
+  const byCatalog = catalogId ? open.find((item) => item.catalogId === catalogId) : undefined;
+  const byProduct = !byCatalog && input.productId ? open.find((item) => item.productId === input.productId) : undefined;
+  const byName = !byCatalog && !byProduct && customKey ? open.find((item) => item.customName?.trim().toLowerCase() === customKey) : undefined;
+  const existing = input.asSeparate ? undefined : (byCatalog ?? byProduct ?? byName);
+  if (existing && input.skipIfPresent) return state;
   if (existing) {
     return touch({
       ...state,
@@ -591,7 +628,7 @@ export function addToList(
   const item: ListItem = {
     id: uid("li"),
     productId: input.productId ?? named?.productId,
-    customName: input.customName?.trim(),
+    customName,
     quantity: round2(quantity),
     paidUnit: input.priceUnset ? 0 : round2(Math.max(0, input.paidUnit)),
     priceUnset: input.priceUnset || undefined,
@@ -601,6 +638,7 @@ export function addToList(
     categoryId,
     categoryLabel: input.categoryLabel,
     catalogId,
+    separate: input.asSeparate || undefined,
     party: input.party,
     stop: input.stop,
     inCart: true,
@@ -615,6 +653,11 @@ export function updateListItem(state: AppState, id: string, patch: Partial<ListI
     ...state,
     list: state.list.map((item) => (item.id === id ? { ...item, ...patch, id: item.id } : item)),
   });
+}
+
+export function clearPlannedList(state: AppState): AppState {
+  if (!state.list.length) return state;
+  return touch({ ...state, list: [] });
 }
 
 export function removeListItem(state: AppState, id: string): AppState {
@@ -748,7 +791,7 @@ export function commitPurchase(
     if (!line.name.trim() || !(line.quantity > 0)) continue;
     const created = ensureProduct(next, line);
     const regular = line.promo && line.regularUnit == null ? null : line.regularUnit;
-    const saved = lineSaved(line.paidUnit, line.promo ? regular ?? line.paidUnit : regular, line.quantity);
+    const saved = lineSaved(line.paidUnit, line.promo ? regular ?? line.paidUnit : regular, line.quantity, input.currency);
     items.push({
       id: uid("ri"),
       productId: created.product.id,
@@ -756,7 +799,7 @@ export function commitPurchase(
       unitVolume: line.unitVolume,
       regularUnit: line.promo ? (line.regularUnit ?? line.paidUnit) : line.regularUnit,
       paidUnit: line.paidUnit,
-      saved: line.promo ? lineSaved(line.paidUnit, line.regularUnit ?? line.paidUnit, line.quantity) : saved,
+      saved: line.promo ? lineSaved(line.paidUnit, line.regularUnit ?? line.paidUnit, line.quantity, input.currency) : saved,
       promo: line.promo || saved > 0,
       party: line.party,
     });
@@ -791,6 +834,58 @@ function localizedProductName(product: Product) {
   return label === key ? product.name : label;
 }
 
+export function buyPlannedItem(state: AppState, id: string): AppState {
+  const item = state.list.find((entry) => entry.id === id);
+  if (!item) return state;
+  if (item.categoryId === "return" || item.categoryId === "deposit") {
+    const amount = item.priceUnset || !Number.isFinite(item.paidUnit) ? 0 : fromCents(lineCents(item.paidUnit, item.quantity, state.settings.currency), state.settings.currency);
+    const credited = amount > 0
+      ? addLedgerEntry(state, {
+          entryType: "REFUND",
+          netAmount: amount,
+          categoryId: item.categoryId === "deposit" ? "groceries" : "personal",
+          note: item.customName?.trim() || item.categoryId,
+        })
+      : state;
+    return { ...credited, list: credited.list.filter((entry) => entry.id !== id) };
+  }
+  const quick = item.catalogId ? quickItem(item.catalogId) : undefined;
+  const productId = item.productId ?? quick?.productId;
+  const product = productId ? state.products.find((entry) => entry.id === productId) : undefined;
+  const unit = item.unit ?? quick?.unit ?? product?.unit ?? "pcs";
+  const quantity = Number.isFinite(item.quantity) ? round2(item.quantity) : 0;
+  if (!(quantity > 0)) return state;
+  const paid = item.priceUnset || !Number.isFinite(item.paidUnit) ? 0 : round2(Math.max(0, item.paidUnit));
+  const name = item.catalogId ? catalogCanonicalName(item.catalogId) : (product?.name ?? item.customName?.trim() ?? "");
+  if (!name.trim()) return state;
+  const line: PurchaseLine = {
+    name,
+    categoryId: categoryForLine(item, product?.categoryId),
+    quantity,
+    unit,
+    measure: measureOf(unit),
+    unitVolume: product?.unitVolume && product.unitVolume > 0 ? product.unitVolume : 1,
+    paidUnit: paid,
+    regularUnit: item.regularUnit != null && Number.isFinite(item.regularUnit) ? round2(item.regularUnit) : null,
+    promo: item.regularUnit != null && Number.isFinite(item.regularUnit) && item.regularUnit > paid,
+    barcode: product?.barcode,
+    productId,
+    catalogId: item.catalogId,
+    party: item.party,
+  };
+  const next = commitPurchase(state, {
+    storeId: item.targetStoreId || state.stores[0]?.id || "store",
+    bankCardId: null,
+    purchasedAt: new Date().toISOString(),
+    currency: state.settings.currency,
+    exchangeRateToBase: 1,
+    taxAmount: 0,
+    lines: [line],
+  });
+  if (next === state) return state;
+  return { ...next, list: next.list.filter((entry) => entry.id !== id) };
+}
+
 export function checkout(
   state: AppState,
   input: { storeId: string; bankCardId: string | null; taxRate: number },
@@ -801,7 +896,7 @@ export function checkout(
   const goods = chosen.filter((item) => item.categoryId !== "return" && item.categoryId !== "deposit");
   let credited = state;
   for (const item of returns) {
-    const amount = item.priceUnset || !Number.isFinite(item.paidUnit) ? 0 : fromCents(lineCents(item.paidUnit, item.quantity));
+    const amount = item.priceUnset || !Number.isFinite(item.paidUnit) ? 0 : fromCents(lineCents(item.paidUnit, item.quantity, state.settings.currency), state.settings.currency);
     if (amount <= 0) continue;
     credited = addLedgerEntry(credited, {
       entryType: "REFUND",
@@ -839,14 +934,14 @@ export function checkout(
     const shop = item.targetStoreId || input.storeId;
     groups.set(shop, [...(groups.get(shop) ?? []), line]);
   }
-  const subtotal = fromCents(goods.reduce((sum, item) => sum + (item.priceUnset || !Number.isFinite(item.paidUnit) ? 0 : lineCents(item.paidUnit, item.quantity)), 0));
+  const subtotal = fromCents(goods.reduce((sum, item) => sum + (item.priceUnset || !Number.isFinite(item.paidUnit) ? 0 : lineCents(item.paidUnit, item.quantity, state.settings.currency)), 0), state.settings.currency);
   const taxAmount = round2(subtotal * Math.max(0, input.taxRate));
   const purchasedAt = new Date().toISOString();
   let next = credited;
   let taxLeft = taxAmount;
   const entries = [...groups.entries()];
   entries.forEach(([storeId, lines], index) => {
-    const part = fromCents(lines.reduce((sum, line) => sum + lineCents(line.paidUnit, line.quantity), 0));
+    const part = fromCents(lines.reduce((sum, line) => sum + lineCents(line.paidUnit, line.quantity, state.settings.currency), 0), state.settings.currency);
     const share = index === entries.length - 1 ? taxLeft : round2(subtotal > 0 ? taxAmount * (part / subtotal) : 0);
     taxLeft = round2(taxLeft - share);
     next = commitPurchase(next, {
@@ -862,6 +957,20 @@ export function checkout(
   if (next === state) return state;
   const checkedIds = new Set(chosen.map((item) => item.id));
   return { ...next, list: next.list.filter((item) => !checkedIds.has(item.id)) };
+}
+
+/** Records planned lines included in this payment, once. Unchecked lines stay on the plan. */
+export function payPlannedCart(state: AppState): AppState {
+  const payable = state.list.filter((item) => !item.leaveOut);
+  if (!payable.length) return state;
+  const ids = new Set(payable.map((item) => item.id));
+  const primed = {
+    ...state,
+    list: state.list.map((item) => ({ ...item, checked: ids.has(item.id) })),
+  };
+  const storeId = payable.find((item) => item.targetStoreId)?.targetStoreId || state.stores.find((store) => store.preferred)?.id || state.stores[0]?.id || "store";
+  const next = checkout(primed, { storeId, bankCardId: null, taxRate: 0 });
+  return next === primed ? state : next;
 }
 
 export function markFinished(state: AppState, productId: string, now: number): AppState {
