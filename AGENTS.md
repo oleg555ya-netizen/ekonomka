@@ -394,3 +394,10 @@ After any Ekonomka edit, list:
 2. **Нетронутые экраны** — the remaining main surfaces that were left as they were (Главная, Список/корзина, Запасы, Радар/скидки, Календарь/период, Платежи, Настройки/PRO, чеки/статистика).
 
 Do not claim a screen was checked if it was not opened. Do not leave temp files, `.env`, household dumps, git bundles, or backup archives in the branch.
+
+### Work cycle
+
+- Keep each block of edits on its own branch and in its own commit. Do not land unfinished work on `main`.
+- Before handing work back, run `npm run verify` (`typecheck`, `check:auth`, `test`, `build`) and require exit code 0.
+- Never commit archives, git bundles, `saves/` snapshots, `.env`, or other local dumps. Keep those outside the repo.
+- After every Ekonomka change, report **затронутые экраны** and **нетронутые экраны**.

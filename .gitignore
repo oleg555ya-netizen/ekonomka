@@ -1,3 +1,21 @@
-node_modules/ 
-.vercel/ 
+node_modules/
+.vercel/
 dist/
+.tanstack/
+.output/
+coverage/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Local dumps, archives, and backup snapshots
+saves/
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+*.bundle
+BACKUP_INFO.txt
+RESTORE_POINT.txt
