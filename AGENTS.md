@@ -350,3 +350,47 @@ auth/db: OFF by default — sign-in, @/lib/db or migrations ONLY on an accounts 
 never:   build an app for a greeting/number/question; invent imagine_* calls;
          ask the user to run commands; delete or abandon /workspace/startup.sh
 ```
+
+---
+
+## Ekonomka regression contract
+
+These rules apply to every Ekonomka change. Do not roll back shipped calendar, payments, free-amount, unit-switch, cart-pay, four-screen, savings-title, bill-sheet, unified cart, or navigator work.
+
+### Mobile layout (360–390px)
+
+- Design and check the phone layout at **360–390px** width. No horizontal overflow.
+- Product, store, and bill **names wrap by words**, never letter-by-letter (`break-all` / `overflow-wrap: anywhere` on names is forbidden). Use `min-w-0` and `break-words`.
+- Bottom chrome, sheets, settings, cart, and PRO must keep **`safe-area-inset-bottom`** padding so the last control stays above the tab bar and the home indicator.
+- The budget period sheet uses **one calendar family** (`PeriodPanel`). Do not add a second start-day grid, a second date-input calendar, or a duplicate month view on the same sheet. Custom range is the explicit **«Свой период»** state.
+
+### Domain and data separation
+
+- **Запасы** are product stock only (groceries / household goods). Rent, internet, subscriptions, and other bills stay in payments / calendar, even if a receipt line was categorized as pantry.
+- Planned cart and calendar plans stay separate from receipts and stats. Paying the cart writes facts; planning does not.
+- Manual language, region, currency, city, and radius win over auto-detect.
+- Money stays in **integer minor units** with `minorDigits` (HUF/ISK = 0). Never store or display `NaN`. Russian (`ru`) uses a comma decimal.
+
+### Home budget: Plan / Fact
+
+All amounts below are integer minor units for the active currency.
+
+- **Факт / «Потрачено за период»** = receipts + non-grocery ledger expenses − refunds + **paid** mandatory payments + **paid** calendar spends.
+- **План** subtracted from free money = cart + **unpaid** mandatory payments (`due`) + **unpaid** calendar spends (`plan`). Paid bills must not be subtracted again as plan.
+- **Свободно** = budget total − fact − cart + planned returns − unpaid bills − unpaid calendar spends.
+- Marking a bill or planned spend paid moves the amount from plan to fact and must leave **Свободно** unchanged when plan equals fact. It must not create a receipt or a cart line.
+
+### Unified cart
+
+- Every add-to-cart surface goes through **`addToCart`** (UI: `useAddToCart`). Presence checks go through **`isInCart`**.
+- Do not add a parallel matcher (`onShoppingList`, ad-hoc name compare, store-only compare) on Home, Запасы, product, deals, radar, ledger, or spend.
+- «В корзину» is shown for every empty or running-low stock item that is not already in the cart.
+
+### Required report after a change
+
+After any Ekonomka edit, list:
+
+1. **Затронутые экраны** — every screen, sheet, or panel whose UI, data, or copy changed.
+2. **Нетронутые экраны** — the remaining main surfaces that were left as they were (Главная, Список/корзина, Запасы, Радар/скидки, Календарь/период, Платежи, Настройки/PRO, чеки/статистика).
+
+Do not claim a screen was checked if it was not opened. Do not leave temp files, `.env`, household dumps, git bundles, or backup archives in the branch.
