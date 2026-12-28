@@ -5,11 +5,12 @@ import { AccountChip } from "./account-chip";
 import { toast } from "sonner";
 import { budgetSnapshot, inPantry, isStockProduct, nearby, productLabel, storesOnMap, suggestPrice } from "@/lib/ekonomka/analytics";
 import { isInCart } from "@/lib/ekonomka/cart";
+import { runningLowItems } from "@/lib/ekonomka/running-low";
 import { radarScopeOf, readRadarPool, visibleRadarOffers, type RadarOffer } from "@/lib/ekonomka/deal-cards";
 import { radiusMetersOf } from "@/lib/ekonomka/upgrade";
 import { useCart } from "@/lib/ekonomka/context";
 import { round2, toCents } from "@/lib/ekonomka/ids";
-import { acceptRollover, declineRollover } from "@/lib/ekonomka/mutate";
+import { acceptRollover, declineRollover, hideRunningLow } from "@/lib/ekonomka/mutate";
 import { convertMinor, dayKey, formatDate, formatMoney, formatNearbyDistance, formatRadius, fromMinor, prefersMetricDistance, startOfDay, toMinor } from "@/lib/ekonomka/money";
 import { plannedSpendWindowMinor } from "@/lib/ekonomka/planned";
 import { formatMinor, periodMandatoryMinor, reminderOccurrences, upcomingOccurrences } from "@/lib/ekonomka/recurring";
@@ -25,16 +26,10 @@ import { RecurringIcsButton, RecurringLine } from "./recurring-actions";
 import { Cash, StoreMark } from "./ui";
 import { useAddToCart } from "./use-add-to-cart";
 
-function soonOut(product: { depletedAt: string | null }, forecast: ReturnType<typeof forecastFor>) {
-  if (product.depletedAt) return false;
-  if (!forecast || forecast.coldStart || forecast.status === "insufficient" || forecast.status === "untracked") return false;
-  return forecast.status === "running_low";
-}
-
-function CartBox({ label, onAdd }: { label: string; onAdd: () => void }) {
+function CartBox({ label, planned, onAdd }: { label: string; planned: boolean; onAdd: () => void }) {
   return (
-    <button type="button" role="checkbox" aria-checked={false} aria-label={label} onClick={onAdd} className="grid size-11 shrink-0 place-items-center">
-      <span aria-hidden="true" className="size-6 rounded-md border-2 border-primary bg-card" />
+    <button type="button" role="checkbox" aria-checked={planned} aria-label={label} onClick={onAdd} className="grid size-11 shrink-0 place-items-center">
+      <span aria-hidden="true" className={`size-6 rounded-md border-2 border-primary ${planned ? "bg-primary" : "bg-card"}`} />
     </button>
   );
 }
@@ -85,10 +80,14 @@ function Ribbon({
 
 function StockLine({
   item,
+  planned,
   onAdd,
+  onHide,
 }: {
-  item: { product: { id: string; unit: string; categoryId: string; name: string; catalogId?: string }; forecast: ReturnType<typeof forecastFor> };
+  item: { product: { id: string; unit: string; categoryId: string; name: string; catalogId?: string; depletedAt?: string | null }; forecast: ReturnType<typeof forecastFor> };
+  planned: boolean;
   onAdd: () => void;
+  onHide: () => void;
 }) {
   const { state } = useCart();
   const { open } = useSheet();
@@ -104,17 +103,23 @@ function StockLine({
   const detail = left != null && left > 0 ? `${left} ${unit}` : when;
   const name = productLabel(product, t);
   return (
-    <li className="flex items-center gap-3 rounded-2xl border border-line bg-card px-3 py-2">
-      <div className="min-w-0 flex-1">
-        <p className="break-words font-bold">{name}</p>
-        <p className="break-words text-sm leading-snug text-muted">{detail}</p>
-        {product.categoryId === "pet" && !canUse(state, "petForecast") ? (
-          <button type="button" className="tap mt-1" onClick={() => open({ id: "pro" })}>
-            {t("pro.forecast")}
-          </button>
-        ) : null}
+    <li className="grid min-w-0 gap-2 rounded-2xl border border-line bg-card px-3 py-2">
+      <div className="flex min-w-0 items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="min-w-0 break-words font-bold">{name}</p>
+          <p className="min-w-0 break-words text-sm leading-snug text-muted">{detail}</p>
+          {planned ? <p className="min-w-0 break-words text-sm font-bold text-primary">{t(product.depletedAt || forecast?.status === "empty" ? "home.finishedInCart" : "home.lowInCart")}</p> : null}
+          {product.categoryId === "pet" && !canUse(state, "petForecast") ? (
+            <button type="button" className="tap mt-1" onClick={() => open({ id: "pro" })}>
+              {t("pro.forecast")}
+            </button>
+          ) : null}
+        </div>
+        <CartBox label={`${t("common.add")} ${name}`} planned={planned} onAdd={onAdd} />
       </div>
-      <CartBox label={`${t("common.add")} ${name}`} onAdd={onAdd} />
+      <button type="button" className="inline-flex min-h-11 w-full items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-center text-sm font-bold text-ink" onClick={onHide}>
+        {t("home.hideLow")}
+      </button>
     </li>
   );
 }
@@ -128,7 +133,7 @@ function periodLabel(span: 1 | 3 | 6 | 12 | "custom", daysTotal: number) {
 }
 
 export function HomeView() {
-  const { state, update } = useCart();
+  const { state, update, replace } = useCart();
   const addPlanned = useAddToCart();
   const { open } = useSheet();
   const t = useT();
@@ -142,24 +147,7 @@ export function HomeView() {
   const plannedSpends = plannedSpendWindowMinor(state, snap.start, snap.end, state.settings.currency);
   const hasOwnStock = state.products.some((product) => inPantry(state, product) && isStockProduct(state, product));
   const inCart = (product: { id: string; unit: string }) => isInCart(state, { productId: product.id, unit: product.unit }, true);
-  const watched = useMemo(
-    () =>
-      state.products
-        .filter((product) => inPantry(state, product) && isStockProduct(state, product))
-        .map((product) => ({ product, forecast: forecastFor(state, product.id, now) })),
-    [state, now],
-  );
-  const low = useMemo(
-    () =>
-      watched
-        .filter((item) => soonOut(item.product, item.forecast) && !inCart(item.product))
-        .sort((a, b) => (b.forecast?.ratio ?? 0) - (a.forecast?.ratio ?? 0)),
-    [watched, state],
-  );
-  const lowWaiting = useMemo(
-    () => watched.some((item) => soonOut(item.product, item.forecast) && inCart(item.product)),
-    [watched, state],
-  );
+  const low = useMemo(() => runningLowItems(state, now), [state, now]);
   const [poolCards, setPoolCards] = useState(() => readRadarPool(state.settings.country));
   useEffect(() => {
     setPoolCards(readRadarPool(state.settings.country));
@@ -175,13 +163,12 @@ export function HomeView() {
     () =>
       hasOwnStock &&
       low.length === 0 &&
-      !lowWaiting &&
       state.products.some((product) => {
         if (!inPantry(state, product) || !isStockProduct(state, product) || product.depletedAt) return false;
         const forecast = forecastFor(state, product.id, now);
         return Boolean(forecast && (forecast.coldStart || forecast.status === "insufficient"));
       }),
-    [state, now, hasOwnStock, low.length, lowWaiting],
+    [state, now, hasOwnStock, low.length],
   );
   const radiusKm = radiusMetersOf(state.settings.radiusMeters) / 1000;
   const near = useMemo(() => {
@@ -204,7 +191,7 @@ export function HomeView() {
 
   function addProduct(productId: string) {
     const product = state.products.find((entry) => entry.id === productId);
-    if (!product || inCart(product)) return;
+    if (!product) return;
     const suggestion = suggestPrice(state, productId);
     const last = purchasesOf(state, productId).at(-1);
     const currency = state.settings.currency;
@@ -453,12 +440,24 @@ export function HomeView() {
         >
           {low.length === 0 ? (
             <p className="max-w-full text-sm leading-snug text-pretty text-muted">
-              {t(!hasOwnStock ? "home.emptyStock" : needsHistory ? "status.insufficient" : lowWaiting ? "home.lowInCart" : "home.nothingLow")}
+              {t(!hasOwnStock ? "home.emptyStock" : needsHistory ? "status.insufficient" : "home.nothingLow")}
             </p>
           ) : (
             <ul className="grid gap-2">
               {low.map((item) => (
-                <StockLine key={item.product.id} item={item} onAdd={() => addProduct(item.product.id)} />
+                <StockLine
+                  key={item.product.id}
+                  item={item}
+                  planned={inCart(item.product)}
+                  onAdd={() => addProduct(item.product.id)}
+                  onHide={() => {
+                    const before = state;
+                    update((current) => hideRunningLow(current, item.product.id));
+                    toast(t("home.hiddenLow"), {
+                      action: { label: t("home.undo"), onClick: () => replace(before) },
+                    });
+                  }}
+                />
               ))}
             </ul>
           )}

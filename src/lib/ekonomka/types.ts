@@ -223,6 +223,8 @@ export type Product = {
   tracked: boolean;
   cycleBias: number;
   depletedAt: string | null;
+  /** Hidden from Home «Заканчивается» until the next restock cycle. */
+  lowHiddenAt?: string | null;
   catalogId?: string;
 };
 

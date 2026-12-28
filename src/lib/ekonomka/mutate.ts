@@ -853,6 +853,7 @@ function ensureProduct(
     tracked: true,
     cycleBias: 1,
     depletedAt: null,
+    lowHiddenAt: null,
     catalogId: input.catalogId,
   };
   return { state: { ...state, products: [...state.products, product] }, product };
@@ -863,6 +864,7 @@ function restockProduct(product: Product, line: PurchaseLine): Product {
     ...product,
     tracked: true,
     depletedAt: null,
+    lowHiddenAt: null,
     unit: line.unit || product.unit,
     measure: line.measure || product.measure,
     categoryId: line.categoryId || product.categoryId,
@@ -1223,8 +1225,17 @@ export function markPlenty(state: AppState, productId: string): AppState {
     ...state,
     products: state.products.map((product) =>
       product.id === productId
-        ? { ...product, tracked: true, depletedAt: null, cycleBias: clamp(product.cycleBias * 1.25, 0.4, 2.5) }
+        ? { ...product, tracked: true, depletedAt: null, lowHiddenAt: null, cycleBias: clamp(product.cycleBias * 1.25, 0.4, 2.5) }
         : product,
+    ),
+  };
+}
+
+export function hideRunningLow(state: AppState, productId: string, now = Date.now()): AppState {
+  return {
+    ...state,
+    products: state.products.map((product) =>
+      product.id === productId ? { ...product, lowHiddenAt: new Date(now).toISOString() } : product,
     ),
   };
 }
