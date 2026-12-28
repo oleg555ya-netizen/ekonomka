@@ -1,4 +1,5 @@
 import { isStockProduct, inPantry } from "./analytics";
+import { itemKey } from "./cart";
 import { forecastFor, purchasesOf } from "./predict";
 import type { AppState, Forecast, Product } from "./types";
 
@@ -21,10 +22,41 @@ export function needsRestock(product: Pick<Product, "depletedAt">, forecast: For
   return forecast.status === "running_low" || forecast.status === "empty";
 }
 
+/** Cart itemKey without a store. Name and unit collapse duplicate pantry cards. */
+export function stockIdentityKey(state: AppState, product: Product) {
+  return itemKey(state, {
+    catalogId: product.catalogId,
+    customName: product.name,
+    unit: product.unit,
+  });
+}
+
+function keepStockRow(
+  current: { product: Product; forecast: Forecast | null },
+  next: { product: Product; forecast: Forecast | null },
+) {
+  const currentBuys = current.forecast?.purchaseCount ?? 0;
+  const nextBuys = next.forecast?.purchaseCount ?? 0;
+  if (nextBuys !== currentBuys) return nextBuys > currentBuys;
+  return (next.forecast?.ratio ?? 0) > (current.forecast?.ratio ?? 0);
+}
+
+/** One card per itemKey. Home and Stock both read this list. */
+export function stockCatalog(state: AppState, now: number) {
+  const byKey = new Map<string, { product: Product; forecast: Forecast | null }>();
+  for (const product of state.products) {
+    if (!inPantry(state, product) || !isStockProduct(state, product)) continue;
+    const row = { product, forecast: forecastFor(state, product.id, now) };
+    const key = stockIdentityKey(state, product);
+    const prev = byKey.get(key);
+    if (!prev || keepStockRow(prev, row)) byKey.set(key, row);
+  }
+  return [...byKey.values()].sort((a, b) => (b.forecast?.ratio ?? 0) - (a.forecast?.ratio ?? 0));
+}
+
+/** Shared «Заканчивается» set for Home and Stock. Cart membership does not remove a row. */
 export function runningLowItems(state: AppState, now: number) {
-  return state.products
-    .filter((product) => inPantry(state, product) && isStockProduct(state, product))
-    .map((product) => ({ product, forecast: forecastFor(state, product.id, now) }))
-    .filter((item) => needsRestock(item.product, item.forecast) && !isLowHidden(item.product, lastPurchaseAt(state, item.product.id)))
-    .sort((a, b) => (b.forecast?.ratio ?? 0) - (a.forecast?.ratio ?? 0));
+  return stockCatalog(state, now).filter(
+    (item) => needsRestock(item.product, item.forecast) && !isLowHidden(item.product, lastPurchaseAt(state, item.product.id)),
+  );
 }

@@ -384,8 +384,8 @@ All amounts below are integer minor units for the active currency.
 
 - Every add-to-cart surface goes through **`addToCart`** (UI: `useAddToCart`). Presence checks go through **`isInCart`**.
 - Do not add a parallel matcher (`onShoppingList`, ad-hoc name compare, store-only compare) on Home, Запасы, product, deals, radar, ledger, or spend.
-- «В корзину» is shown for every empty or running-low stock item that is not already in the cart.
-- Home «Заканчивается» keeps a running-low or empty stock item after it is added to the cart. Adding again still goes through `addToCart` with the undo toast. The item leaves that list only after a restock receipt, a manual stock update above the critical level, or an explicit Hide/Postpone (with undo).
+- Every Stock card, including items already in the cart, shows one «В корзину» button of the same height. An in-cart badge stays visible, and adding again still goes through `addToCart` with the undo toast.
+- Home «Заканчивается» and Stock «Заканчивается» use the same `runningLowItems` selector, deduped by `itemKey`. Adding to the cart does not remove a row. The item leaves that list only after a restock receipt, a manual stock update above the critical level, or an explicit Hide/Postpone (with undo).
 
 ### Required report after a change
 

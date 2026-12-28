@@ -1,17 +1,21 @@
 import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { inPantry, isStockProduct, productLabel, suggestPrice } from "@/lib/ekonomka/analytics";
+import { productLabel, suggestPrice } from "@/lib/ekonomka/analytics";
 import { isInCart } from "@/lib/ekonomka/cart";
 import { useCart } from "@/lib/ekonomka/context";
 import { useT } from "@/lib/ekonomka/i18n";
 import { toMinor } from "@/lib/ekonomka/money";
-import { forecastFor, purchasesOf } from "@/lib/ekonomka/predict";
+import { purchasesOf } from "@/lib/ekonomka/predict";
 import { categoryForLine } from "@/lib/ekonomka/quick-catalog";
+import { runningLowItems, stockCatalog } from "@/lib/ekonomka/running-low";
 import { canUse } from "@/lib/ekonomka/upgrade";
 import type { StockStatus } from "@/lib/ekonomka/types";
 import { shownQty } from "./qty-pill";
 import { StatusPill, StoreMark, chipOff, chipOn } from "./ui";
 import { useAddToCart } from "./use-add-to-cart";
+
+const ADD_BUTTON =
+  "mt-auto inline-flex h-11 w-full shrink-0 items-center justify-center rounded-full bg-accent px-3 text-center text-sm font-bold text-paper";
 
 function stockStatus(product: { depletedAt: string | null }, forecast: { status: StockStatus } | null | undefined): StockStatus | "empty" {
   if (product.depletedAt) return "empty";
@@ -25,27 +29,30 @@ export function StockPanel() {
   const [filter, setFilter] = useState<"all" | StockStatus>("all");
   const [query, setQuery] = useState("");
   const t = useT();
-  const catalog = state.products
-    .filter((product) => isStockProduct(state, product) && inPantry(state, product))
-    .map((product) => ({ product, forecast: forecastFor(state, product.id, now) }))
-    .filter(({ product }) => {
+  const lowIds = useMemo(() => new Set(runningLowItems(state, now).map((item) => item.product.id)), [state, now]);
+  const catalog = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return stockCatalog(state, now).filter(({ product }) => {
+      if (!needle) return true;
       const label = productLabel(product, t);
-      if (query && !label.toLowerCase().includes(query.toLowerCase()) && !product.name.toLowerCase().includes(query.toLowerCase())) return false;
-      return true;
+      return label.toLowerCase().includes(needle) || product.name.toLowerCase().includes(needle);
     });
-  const rows = catalog
-    .filter(({ product, forecast }) => filter === "all" || stockStatus(product, forecast) === filter)
-    .sort((a, b) => (b.forecast?.ratio ?? 0) - (a.forecast?.ratio ?? 0));
+  }, [state, now, query, t]);
+  const rows = catalog.filter(({ product, forecast }) => {
+    if (filter === "all") return true;
+    if (filter === "running_low") return lowIds.has(product.id);
+    return stockStatus(product, forecast) === filter;
+  });
   const counts = {
     all: catalog.length,
-    running_low: catalog.filter(({ product, forecast }) => stockStatus(product, forecast) === "running_low").length,
+    running_low: catalog.filter((item) => lowIds.has(item.product.id)).length,
     empty: catalog.filter(({ product, forecast }) => stockStatus(product, forecast) === "empty").length,
     in_stock: catalog.filter(({ product, forecast }) => stockStatus(product, forecast) === "in_stock").length,
     untracked: catalog.filter(({ product, forecast }) => stockStatus(product, forecast) === "untracked").length,
   };
   function addProduct(productId: string) {
     const product = state.products.find((entry) => entry.id === productId);
-    if (!product || isInCart(state, { productId, unit: product.unit }, true)) return;
+    if (!product) return;
     const suggestion = suggestPrice(state, productId);
     const last = purchasesOf(state, productId).at(-1);
     const currency = state.settings.currency;
@@ -66,7 +73,7 @@ export function StockPanel() {
     }, name ? t("list.filledOne", { name }) : t("home.added"));
   }
   return (
-    <section className="grid gap-3">
+    <section className="grid min-w-0 gap-3">
       <input className="h-12 rounded-2xl border border-line bg-card px-3 text-base" placeholder={t("wallet.search")} value={query} onChange={(event) => setQuery(event.target.value)} />
       <div className="flex min-w-0 flex-wrap gap-2">
         {(["all", "running_low", "empty", "in_stock", "untracked"] as const).map((item) => (
@@ -75,11 +82,10 @@ export function StockPanel() {
           </button>
         ))}
       </div>
-      <ul className="grid gap-2 md:grid-cols-2 lg:grid-cols-3">
+      <ul className="grid items-stretch gap-2 md:grid-cols-2 lg:grid-cols-3">
         {rows.map(({ product, forecast }) => {
           const name = productLabel(product, t);
           const status = stockStatus(product, forecast);
-          const canPlan = status === "empty" || status === "running_low";
           const planned = isInCart(state, { productId: product.id, unit: product.unit }, true);
           const last = purchasesOf(state, product.id).at(-1);
           const left = forecast?.status === "empty" || product.depletedAt
@@ -91,7 +97,7 @@ export function StockPanel() {
             ? `${shownQty(left)} ${t(`unit.${product.unit}`)}`
             : t("wallet.purchases", { count: forecast?.purchaseCount ?? 0 });
           return (
-            <li key={product.id} className="grid min-h-20 min-w-0 gap-2 rounded-card bg-card p-3 shadow-card">
+            <li key={product.id} className="flex h-full min-h-20 min-w-0 flex-col gap-2 rounded-card bg-card p-3 shadow-card">
               <Link to="/pantry/$productId" params={{ productId: product.id }} className="flex min-w-0 items-start gap-3">
                 <StoreMark name={name} tone="mist" product />
                 <span className="grid min-w-0 flex-1 gap-1">
@@ -102,15 +108,14 @@ export function StockPanel() {
                     ) : (
                       <StatusPill status={status === "empty" ? "empty" : forecast?.status ?? "untracked"} />
                     )}
+                    {planned ? <span className="inline-flex rounded-full bg-primary-soft px-2.5 py-1 text-sm font-bold text-primary">{t("list.inCart")}</span> : null}
                     <span className="min-w-0 break-words text-sm leading-snug text-muted">{meta}</span>
                   </span>
                 </span>
               </Link>
-              {canPlan && !planned ? (
-                <button type="button" className="inline-flex min-h-11 w-full items-center justify-center rounded-full bg-accent px-3 text-sm font-bold text-paper" onClick={() => addProduct(product.id)}>
-                  {t("list.addLine")}
-                </button>
-              ) : null}
+              <button type="button" className={ADD_BUTTON} onClick={() => addProduct(product.id)}>
+                {t("list.addLine")}
+              </button>
             </li>
           );
         })}

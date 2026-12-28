@@ -86,3 +86,26 @@ test("hide, restock receipt, and plenty each clear the home running-low row", ()
   assert.equal(state.products[0]?.depletedAt, null);
   assert.equal(low.runningLowItems(state, Date.now()).length, 0);
 });
+
+test("stock and home share one running-low set and collapse duplicate item keys", () => {
+  let state = household();
+  state = {
+    ...state,
+    products: [
+      ...state.products,
+      { ...state.products[0], id: "prd_milk_copy", name: "Milk", normalizedName: "milk" },
+      { ...state.products[0], id: "prd_soap", name: "Soap", normalizedName: "soap", depletedAt: null, categoryId: "home" },
+    ],
+  };
+  const now = Date.now();
+  const lowIds = low.runningLowItems(state, now).map((item) => item.product.id);
+  const catalog = low.stockCatalog(state, now);
+  assert.equal(catalog.filter((item) => item.product.normalizedName === "milk").length, 1);
+  assert.deepEqual(
+    catalog.filter((item) => lowIds.includes(item.product.id)).map((item) => item.product.id),
+    lowIds,
+  );
+  assert.equal(lowIds.includes("prd_soap"), false);
+  state = mutate.addToCart(state, { productId: lowIds[0], quantity: 1, paidMinor: 100, reason: "manual", unit: "l" });
+  assert.deepEqual(low.runningLowItems(state, now).map((item) => item.product.id), lowIds);
+});
