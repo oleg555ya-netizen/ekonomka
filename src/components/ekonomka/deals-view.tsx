@@ -7,19 +7,20 @@ import { alignedPlace, citiesFor, nearestCity, type Place } from "@/lib/ekonomka
 import { canonicalCityId } from "@/lib/ekonomka/city-names";
 import { useCart } from "@/lib/ekonomka/context";
 import { requestDeviceLocation, resolvePlace } from "@/lib/ekonomka/geo";
-import { addToList, rememberPlace, restoreSavedPlace, setConsents, setDistanceUnit, setRadius } from "@/lib/ekonomka/mutate";
-import { dealInCart, radarScopeOf, readRadarPool } from "@/lib/ekonomka/deal-cards";
-import { convertMinor, formatRadius, fromMinor, prefersMetricDistance } from "@/lib/ekonomka/money";
+import { rememberPlace, restoreSavedPlace, setConsents, setDistanceUnit, setRadius } from "@/lib/ekonomka/mutate";
+import { isInCart } from "@/lib/ekonomka/cart";
+import { radarScopeOf, readRadarPool } from "@/lib/ekonomka/deal-cards";
+import { convertMinor, formatRadius, prefersMetricDistance } from "@/lib/ekonomka/money";
 import { getLanguage, localizeCity, useT } from "@/lib/ekonomka/i18n";
 import { setDealsView, takeRadarArm } from "@/lib/ekonomka/nav";
 import { radiusMetersOf } from "@/lib/ekonomka/upgrade";
-import { categoryForLine } from "@/lib/ekonomka/quick-catalog";
 import { catalogPlaceCategory, loadMapPlaces, mergeRadarPlaces, RADAR_PLACE_CATS, type RadarPlace, type RadarPlaceCat } from "@/lib/ekonomka/radar-places";
 import type { Tone, Unit } from "@/lib/ekonomka/types";
 import { openStoreRoute, RadarStores } from "./radar-stores";
 import { SchematicRadar } from "./schematic-radar";
 import { BrandMark } from "./brand-mark";
-import { buzz, chipOff, chipOn } from "./ui";
+import { chipOff, chipOn } from "./ui";
+import { useAddToCart } from "./use-add-to-cart";
 
 function knownPlace(country: string, query: string, lang: string): Place | null {
   const needle = query.trim().toLowerCase();
@@ -83,6 +84,7 @@ async function findTypedPlace(city: string, postal: string, country: string, lan
 
 export function DealsView({ embedded = false }: { embedded?: boolean }) {
   const { state, update } = useCart();
+  const addPlanned = useAddToCart();
   const t = useT();
   const router = useRouter();
   const navigate = useNavigate();
@@ -178,36 +180,23 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
   }, [state.settings.country]);
 
   function addDeal(productId: string, storeId: string | undefined, paidMinor: number, regularMinor: number | null, storeName = "", unit = "") {
-    if (dealInCart(state, productId, storeId ?? "", storeName, unit)) {
+    if (isInCart(state, { productId, storeId, storeName, unit })) {
       toast(t("deals.inCart"));
       return;
     }
-    const product = state.products.find((entry) => entry.id === productId);
-    const currency = state.settings.currency;
-    const safePaidMinor = Number.isFinite(paidMinor) && paidMinor > 0 ? Math.round(paidMinor) : 0;
-    const safeRegularMinor = regularMinor != null && Number.isFinite(regularMinor) && regularMinor > 0 ? Math.round(regularMinor) : null;
-    const safePaid = safePaidMinor > 0 ? fromMinor(safePaidMinor, currency) : 0;
-    const safeRegular = safeRegularMinor != null ? fromMinor(safeRegularMinor, currency) : null;
     const named = t(`item.${productId}`);
-    const customName = product ? undefined : (named !== `item.${productId}` ? named : undefined);
-    update((current) =>
-      addToList(current, {
-        productId,
-        catalogId: product?.catalogId,
-        customName,
-        quantity: 1,
-        paidUnit: safePaid,
-        priceUnset: safePaid <= 0,
-        regularUnit: safeRegular,
-        storeId: storeId || undefined,
-        reason: "discount",
-        unit: (unit as Unit) || product?.unit,
-        categoryId: categoryForLine({ productId, catalogId: product?.catalogId }, product?.categoryId),
-        skipIfPresent: true,
-      }),
-    );
-    buzz();
-    toast(t("deals.added"));
+    addPlanned({
+      productId,
+      storeId,
+      storeName,
+      unit: (unit as Unit) || undefined,
+      quantity: 1,
+      paidMinor,
+      priceUnset: !(paidMinor > 0),
+      regularMinor,
+      customName: named !== `item.${productId}` ? named : undefined,
+      reason: "discount",
+    }, t("deals.added"));
   }
 
   function keepSavedPlace(key: "deals.noGeo" | "deals.denied" | "deals.geoTimeout" | "deals.geoUnavailable" | "deals.geoInsecure") {

@@ -1,9 +1,9 @@
 import { combineQty, inferUnit, parseNamedAmount } from "./amount";
 import { catalogCategory } from "./categories";
-import { CATEGORY_SEEDS, FREE_BANK_LIMIT, FREE_LOYALTY_LIMIT, REGIONS, alignedPlace, citiesFor, locateStores, placeFor, regionById, storesFor } from "./catalog";
+import { CATEGORY_SEEDS, FREE_BANK_LIMIT, FREE_LOYALTY_LIMIT, REGIONS, alignedPlace, chainKey, citiesFor, locateStores, placeFor, regionById, storesFor } from "./catalog";
 import { clamp, fromCents, lineCents, normalizeName, round2, toCents, uid } from "./ids";
 import { getLanguage, translate } from "./i18n";
-import { convertMinor, dayKey, parseDayKey, periodContaining, rateBetween, type BudgetSpan } from "./money";
+import { convertMinor, dayKey, fromMinor, parseDayKey, periodContaining, rateBetween, toMinor, type BudgetSpan } from "./money";
 import { newRecurringPayment, sanitizeBillCategories, sanitizeRecurringPayment } from "./recurring";
 import { sanitizePlannedSpend } from "./planned";
 import type { PlannedSpend, RecurringFact, RecurringPayment } from "./types";
@@ -34,6 +34,7 @@ import { HIDEABLE_SPEND } from "./types";
 import { isPro, PRIVACY_VERSION, radiusMetersOf } from "./upgrade";
 import { lineSaved } from "./analytics";
 import { catalogCanonicalName, categoryForLine, categoryForNamedLine, isPlaceholderName, matchQuickName, quickByProductId, quickItem } from "./quick-catalog";
+import { isInCart, type CartRef } from "./cart";
 
 export function convertCurrency(state: AppState, next: CurrencyCode, chosen = false): AppState {
   const from = state.settings.currency;
@@ -612,7 +613,7 @@ export function addToList(
   const rawQty = parsed?.quantity ?? input.quantity;
   const quantity = Number.isFinite(rawQty) && rawQty > 0 ? Math.max(0.01, round2(rawQty)) : 1;
   const currency = state.settings.currency;
-  const money = (value: number) => fromCents(toCents(value, currency), currency);
+  const money = (value: number) => fromMinor(toMinor(value, currency), currency);
   const named = !input.catalogId && !input.productId && rawName && !isPlaceholderName(rawName) ? matchQuickName(rawName) : undefined;
   const product = input.productId ? state.products.find((entry) => entry.id === input.productId) : undefined;
   const quick = (input.catalogId ? quickItem(input.catalogId) : undefined)
@@ -633,21 +634,25 @@ export function addToList(
         customName,
       }, product?.categoryId, customName ?? ""));
   const unit = input.unit ?? parsed?.unit ?? named?.unit ?? quick?.unit ?? (customName ? inferUnit(customName) : undefined);
-  const customKey = customName?.toLowerCase();
-  const open = state.list.filter((item) => !item.separate);
-  const byCatalog = catalogId ? open.find((item) => item.catalogId === catalogId) : undefined;
-  const byProduct = !byCatalog && productId ? open.find((item) => item.productId === productId) : undefined;
-  const byName = !byCatalog && !byProduct && customKey ? open.find((item) => item.customName?.trim().toLowerCase() === customKey) : undefined;
-  const existing = input.asSeparate ? undefined : (byCatalog ?? byProduct ?? byName);
+  const probe: CartRef = {
+    customName,
+    productId,
+    catalogId,
+    storeId: input.storeId,
+    unit,
+  };
+  const existing = input.asSeparate ? undefined : state.list.find((item) => !item.separate && isInCart({ ...state, list: [item] }, probe));
   if (existing && input.skipIfPresent) return state;
   if (existing) {
+    const nextQty = combineQty(quantity, unit ?? existing.unit ?? "pcs", existing.unit ?? unit ?? "pcs");
+    const mergedQty = nextQty == null ? existing.quantity : Math.round((existing.quantity + nextQty) * 1000) / 1000;
     return touch({
       ...state,
       list: state.list.map((item) =>
         item.id === existing.id
           ? {
               ...item,
-              quantity: round2(item.quantity + quantity),
+              quantity: Number.isFinite(mergedQty) && mergedQty > 0 ? mergedQty : item.quantity,
               paidUnit: input.priceUnset ? item.paidUnit : money(input.paidUnit),
               priceUnset: input.priceUnset ? item.priceUnset : false,
               regularUnit: input.regularUnit === undefined ? item.regularUnit : input.regularUnit == null ? null : money(input.regularUnit),
@@ -658,6 +663,7 @@ export function addToList(
               catalogId: catalogId ?? item.catalogId,
               party: input.party ?? item.party,
               stop: input.stop ?? item.stop,
+              reason: input.reason === "discount" ? "discount" : item.reason,
               inCart: true,
             }
           : item,
@@ -685,6 +691,101 @@ export function addToList(
     reason: input.reason,
   };
   return touch({ ...state, list: [...state.list, item] });
+}
+
+function dealStoreId(state: AppState, storeId?: string, storeName?: string) {
+  const id = storeId?.trim() ?? "";
+  if (id && !id.startsWith("area:")) return id;
+  const name = storeName?.trim() ?? "";
+  if (!name) return undefined;
+  const key = chainKey(name);
+  return state.stores.find((store) => chainKey(store.name) === key)?.id;
+}
+
+export type AddToCartInput = CartRef & {
+  quantity: number;
+  paidMinor?: number | null;
+  regularMinor?: number | null;
+  priceUnset?: boolean;
+  reason: ListItem["reason"];
+  categoryId?: string;
+  categoryLabel?: string;
+  party?: ListItem["party"];
+  stop?: ListItem["stop"];
+  asSeparate?: boolean;
+};
+
+function wholeMinor(value: number | null | undefined) {
+  if (value == null || !Number.isFinite(value)) return null;
+  return Math.max(0, Math.round(value));
+}
+
+function asUnit(value?: string): Unit | undefined {
+  if (value === "pcs" || value === "pack" || value === "kg" || value === "g" || value === "l" || value === "ml" || value === "oz" || value === "lb") return value;
+  return undefined;
+}
+
+/** Adds or merges a planned line. Prices enter as whole minor units. */
+export function addToCart(state: AppState, input: AddToCartInput): AppState {
+  const currency = state.settings.currency;
+  const paidMinor = wholeMinor(input.paidMinor);
+  const regularMinor = wholeMinor(input.regularMinor);
+  const priceUnset = Boolean(input.priceUnset) || paidMinor == null;
+  return addToList(state, {
+    productId: input.productId,
+    catalogId: input.catalogId,
+    customName: input.customName,
+    quantity: input.quantity,
+    paidUnit: paidMinor != null && !priceUnset ? fromMinor(paidMinor, currency) : 0,
+    priceUnset,
+    regularUnit: regularMinor != null ? fromMinor(regularMinor, currency) : input.regularMinor === null ? null : undefined,
+    storeId: dealStoreId(state, input.storeId, input.storeName),
+    reason: input.reason,
+    unit: asUnit(input.unit),
+    categoryId: input.categoryId,
+    categoryLabel: input.categoryLabel,
+    party: input.party,
+    stop: input.stop,
+    asSeparate: input.asSeparate,
+  });
+}
+
+/** Adds a priced deal to the planned cart. Money stays in whole minor units until the stored major amount. */
+export function addDealToCart(
+  state: AppState,
+  input: {
+    productId: string;
+    storeId?: string;
+    storeName?: string;
+    unit?: Unit;
+    paidMinor: number;
+    regularMinor?: number | null;
+    customName?: string;
+    quantity?: number;
+  },
+): AppState {
+  const productId = input.productId.trim();
+  if (!productId) return state;
+  const currency = state.settings.currency;
+  const paidMinor = Number.isFinite(input.paidMinor) && input.paidMinor > 0 ? Math.round(input.paidMinor) : 0;
+  const regularMinor =
+    input.regularMinor != null && Number.isFinite(input.regularMinor) && input.regularMinor > 0 ? Math.round(input.regularMinor) : null;
+  const product = state.products.find((entry) => entry.id === productId);
+  const quick = product ? undefined : quickByProductId(productId);
+  const named = input.customName?.trim();
+  return addToList(state, {
+    productId,
+    catalogId: product?.catalogId ?? quick?.id,
+    customName: named || undefined,
+    quantity: input.quantity && Number.isFinite(input.quantity) && input.quantity > 0 ? input.quantity : 1,
+    paidUnit: paidMinor > 0 ? fromMinor(paidMinor, currency) : 0,
+    priceUnset: paidMinor <= 0,
+    regularUnit: regularMinor != null ? fromMinor(regularMinor, currency) : null,
+    storeId: dealStoreId(state, input.storeId, input.storeName),
+    reason: "discount",
+    unit: input.unit ?? product?.unit ?? quick?.unit,
+    categoryId: categoryForLine({ productId, catalogId: product?.catalogId ?? quick?.id }, product?.categoryId),
+  });
 }
 
 export function updateListItem(state: AppState, id: string, patch: Partial<ListItem>): AppState {

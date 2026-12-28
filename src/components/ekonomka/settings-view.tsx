@@ -85,7 +85,7 @@ export function SettingsView() {
   }
 
   return (
-    <main className="mx-auto grid w-full min-w-0 max-w-full gap-4 overflow-x-hidden px-4 pt-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:px-6 md:px-8 lg:grid-cols-2">
+    <main className="mx-auto grid w-full min-w-0 max-w-full gap-4 overflow-x-hidden px-4 pt-4 pb-[calc(8rem+env(safe-area-inset-bottom))] sm:px-6 md:px-8 lg:grid-cols-2">
       <BackButton fallback="/" label={t("common.back")} className="lg:col-span-2" />
       <PageHeader className="lg:col-span-2" kicker="Ekonomka" title={t("set.title")} />
       <section className="min-w-0 rounded-card bg-card p-4 shadow-card">

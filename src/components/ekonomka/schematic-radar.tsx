@@ -29,6 +29,15 @@ function project(lat: number, lng: number, pinLat: number, pinLng: number, radiu
   };
 }
 
+function labelBox(x: number, y: number, name: string) {
+  const width = Math.min(28, 4 + name.length * 1.55);
+  return { x: x - width / 2, y: y - 8.2, w: width, h: 4.4 };
+}
+
+function overlaps(a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
 export function SchematicRadar({
   lat,
   lng,
@@ -46,6 +55,18 @@ export function SchematicRadar({
   onSelect: (id: string) => void;
   onPick?: (lat: number, lng: number) => void;
 }) {
+  const placed = pins.map((pin) => ({ pin, point: project(lat, lng, pin.lat, pin.lng, radiusKm) }));
+  const labeled = new Set<string>();
+  const boxes: { x: number; y: number; w: number; h: number }[] = [];
+  const order = [...placed].sort((a, b) => Number(b.pin.id === selected) - Number(a.pin.id === selected));
+  for (const row of order) {
+    const box = labelBox(row.point.x, row.point.y, row.pin.name);
+    const selectedHere = row.pin.id === selected;
+    if (selectedHere || !boxes.some((other) => overlaps(box, other))) {
+      labeled.add(row.pin.id);
+      boxes.push(box);
+    }
+  }
   return (
     <div className="relative h-80 overflow-hidden rounded-card border border-line bg-primary-soft">
       <svg
@@ -70,8 +91,7 @@ export function SchematicRadar({
         <circle cx="50" cy="50" r="28" fill="none" stroke="currentColor" strokeWidth="0.5" opacity="0.7" />
         <circle cx="50" cy="50" r="14" fill="none" stroke="currentColor" strokeWidth="0.5" opacity="0.55" />
         <circle cx="50" cy="50" r="2.2" fill="var(--color-accent)" />
-        {pins.map((pin) => {
-          const point = project(lat, lng, pin.lat, pin.lng, radiusKm);
+        {placed.map(({ pin, point }) => {
           const on = pin.id === selected;
           return (
             <g
@@ -83,7 +103,9 @@ export function SchematicRadar({
               }}
             >
               <circle cx={point.x} cy={point.y} r={on ? 3.4 : 2.4} fill={TONE_FILL[pin.tone] ?? "var(--color-primary)"} stroke="var(--color-paper)" strokeWidth="0.6" />
-              <text x={point.x} y={point.y - 4.2} textAnchor="middle" fontSize="3.1" fontWeight="700" fill="var(--color-ink)">{pin.name}</text>
+              {labeled.has(pin.id) ? (
+                <text x={point.x} y={point.y - 4.2} textAnchor="middle" fontSize="3.1" fontWeight="700" fill="var(--color-ink)">{pin.name}</text>
+              ) : null}
               <title>{pin.name}</title>
             </g>
           );

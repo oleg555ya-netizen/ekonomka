@@ -1,9 +1,12 @@
 import { useMemo, useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { toast } from "sonner";
 import { priceBadges, priceBook, productLabel, suggestPrice, unitPrice } from "@/lib/ekonomka/analytics";
 import { useCart } from "@/lib/ekonomka/context";
-import { addToList, markFinished, markPlenty, mergeProducts, setTracked } from "@/lib/ekonomka/mutate";
+import { isInCart } from "@/lib/ekonomka/cart";
+import { markFinished, markPlenty, mergeProducts, setTracked } from "@/lib/ekonomka/mutate";
+import { toMinor } from "@/lib/ekonomka/money";
 import { formatFullDate, formatMoney } from "@/lib/ekonomka/money";
 import { forecastFor } from "@/lib/ekonomka/predict";
 import { categoryForLine } from "@/lib/ekonomka/quick-catalog";
@@ -11,12 +14,14 @@ import { dayWord, useT } from "@/lib/ekonomka/i18n";
 import { setCartPane } from "@/lib/ekonomka/nav";
 import { canUse } from "@/lib/ekonomka/upgrade";
 import { BrandMark } from "./brand-mark";
-import { BackButton, StatusPill, btnPrimary, btnSecondary, buzz } from "./ui";
+import { BackButton, StatusPill, btnPrimary, btnSecondary } from "./ui";
+import { useAddToCart } from "./use-add-to-cart";
 import { useSheet } from "./sheet-context";
 
 export function ProductView({ productId }: { productId: string }) {
   const t = useT();
   const { state, update } = useCart();
+  const addPlanned = useAddToCart();
   const { open } = useSheet();
   const now = useMemo(() => Date.now(), [state]);
   const product = state.products.find((item) => item.id === productId);
@@ -109,28 +114,31 @@ export function ProductView({ productId }: { productId: string }) {
         ) : null}
       </section>
       <div className="grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          className={btnPrimary}
-          onClick={() => {
-            const suggestion = suggestPrice(state, product.id);
-            update((current) =>
-              addToList(current, {
+        {isInCart(state, { productId: product.id, unit: product.unit }, true) ? (
+          <Link to="/list" className={btnPrimary} onClick={() => setCartPane("list")}>{t("home.openCart")}</Link>
+        ) : (
+          <button
+            type="button"
+            className={btnPrimary}
+            onClick={() => {
+              const suggestion = suggestPrice(state, product.id);
+              const paidMinor = Number.isFinite(suggestion.paid) && suggestion.paid > 0 ? toMinor(suggestion.paid, state.settings.currency) : null;
+              const regularMinor = suggestion.regular != null && Number.isFinite(suggestion.regular) && suggestion.regular > 0 ? toMinor(suggestion.regular, state.settings.currency) : null;
+              addPlanned({
                 productId: product.id,
                 quantity: 1,
-                paidUnit: suggestion.paid || 1,
-                regularUnit: suggestion.regular,
+                paidMinor,
+                priceUnset: paidMinor == null,
+                regularMinor,
                 reason: forecast?.status === "empty" || forecast?.status === "running_low" ? "prediction" : "manual",
                 unit: product.unit,
                 categoryId: categoryForLine({ productId: product.id }, product.categoryId),
-              }),
-            );
-            buzz();
-            toast(t("product.added"));
-          }}
-        >
-          {t("product.add")}
-        </button>
+              }, t("product.added"));
+            }}
+          >
+            {t("product.add")}
+          </button>
+        )}
         <button type="button" className={btnSecondary} onClick={() => update((current) => setTracked(current, product.id, !product.tracked))}>
           {product.tracked ? t("product.stop") : t("product.track")}
         </button>

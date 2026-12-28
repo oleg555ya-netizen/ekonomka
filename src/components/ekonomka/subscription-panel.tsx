@@ -198,9 +198,13 @@ export function SubscriptionPanel() {
         </button>
         {note ? <p className="text-sm font-semibold">{note}</p> : null}
       </form>
-      <button type="button" className={btnPrimary} disabled={busy} onClick={() => void checkout()}>
-        {t("pro.checkout")}
-      </button>
+      {access.source === "test-pro" ? (
+        <p className="rounded-2xl bg-primary-soft px-3 py-2 text-sm font-bold text-ink">{t("test.on")}</p>
+      ) : (
+        <button type="button" className={btnPrimary} disabled={busy} onClick={() => void checkout()}>
+          {t("pro.checkout")}
+        </button>
+      )}
       <button type="button" className={btnSecondary} disabled={busy} onClick={() => void portal()}>
         {t("pro.manage")}
       </button>

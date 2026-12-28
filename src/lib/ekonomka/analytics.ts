@@ -685,7 +685,93 @@ export function cardSpend(state: AppState, cardId: string, now: number) {
   return periodSpendBy(state, now, "card").find((row) => row.id === cardId)?.value ?? 0;
 }
 
-export function inPantry(state: AppState, product: { id: string }) {
+const STOCK_CATEGORIES = new Set([
+  "groceries",
+  "household",
+  "pets",
+  "beauty",
+  "health",
+  "pantry",
+  "produce",
+  "dairy",
+  "meat",
+  "fish",
+  "bakery",
+  "canned",
+  "snacks",
+  "frozen",
+  "drinks",
+  "diet",
+  "home",
+  "paper",
+  "housewares",
+  "pet",
+  "care",
+  "pharmacy",
+]);
+
+const BILL_NAME_HINTS = [
+  "аренд",
+  "оренд",
+  "rent",
+  "miete",
+  "loyer",
+  "alquiler",
+  "affitto",
+  "czynsz",
+  "huur",
+  "najom",
+  "интернет",
+  "інтернет",
+  "internet",
+  "коммунал",
+  "комунал",
+  "utilities",
+  "жкх",
+  "квартплат",
+  "подписк",
+  "підписк",
+  "subscription",
+  "страхов",
+  "insurance",
+  "ипотек",
+  "іпотек",
+];
+
+function billLikeName(name: string) {
+  const key = normalizeName(name);
+  return BILL_NAME_HINTS.some((hint) => key.includes(hint));
+}
+
+function matchesRecurringBill(state: AppState, name: string) {
+  const key = normalizeName(name);
+  if (!key) return false;
+  return (state.recurringPayments ?? []).some((payment) => {
+    const title = normalizeName(payment.title);
+    if (!title) return false;
+    if (key === title) return true;
+    if (title.length >= 4 && key.includes(title)) return true;
+    if (key.length >= 4 && title.includes(key)) return true;
+    return false;
+  });
+}
+
+/** Product stock only: groceries and household goods, not rent, internet, or other bills. */
+export function isStockProduct(state: AppState, product: { name: string; categoryId?: string }) {
+  if (billLikeName(product.name) || matchesRecurringBill(state, product.name)) return false;
+  const raw = product.categoryId?.trim() ?? "";
+  if (raw.startsWith("c_")) {
+    const custom = (state.settings.customCategories ?? []).find((item) => item.id === raw);
+    if (custom && (billLikeName(custom.name) || matchesRecurringBill(state, custom.name))) return false;
+    return true;
+  }
+  const bucket = catalogCategory(raw);
+  return STOCK_CATEGORIES.has(raw) || STOCK_CATEGORIES.has(bucket);
+}
+
+export function inPantry(state: AppState, product: { id: string; name?: string; categoryId?: string }) {
+  const full = product.name ? product : state.products.find((entry) => entry.id === product.id);
+  if (full?.name && !isStockProduct(state, { name: full.name, categoryId: full.categoryId })) return false;
   if (!SAMPLE_PRODUCT_IDS.has(product.id)) return true;
   return purchasesOf(state, product.id).length > 0;
 }

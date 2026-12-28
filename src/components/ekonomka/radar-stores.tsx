@@ -4,7 +4,8 @@ import { Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { hasChosenStores, mapCenter, nearby, storeFromReceipts, storeMineRadar } from "@/lib/ekonomka/analytics";
 import { areaKey, chainKey, nearestByChain } from "@/lib/ekonomka/catalog";
-import { catalogOffers, dealInCart, publishable, RADAR_POOL_KEY, readRadarPool, visibleRadarOffers, type PublicDeal, type RadarOffer } from "@/lib/ekonomka/deal-cards";
+import { isInCart } from "@/lib/ekonomka/cart";
+import { catalogOffers, publishable, RADAR_POOL_KEY, readRadarPool, visibleRadarOffers, type PublicDeal, type RadarOffer } from "@/lib/ekonomka/deal-cards";
 import { loadAreaDeals, shareAreaDeals } from "@/lib/ekonomka/deal-pool";
 import { requestDeviceLocation } from "@/lib/ekonomka/geo";
 import { getLanguage, useT } from "@/lib/ekonomka/i18n";
@@ -190,7 +191,7 @@ export function RadarStores({
   const currencyFallback = offers.length > 0 && offers.every((offer) => offer.currency !== state.settings.currency);
   const hidden = useMemo(() => new Set(hiddenIds), [hiddenIds]);
   const openOffers = useMemo(
-    () => offers.filter((offer) => !dealInCart(state, offer.productId, offer.storeId, offer.storeName, offer.unit) && !hidden.has(offer.id)).sort((a, b) => a.km - b.km || a.productId.localeCompare(b.productId)),
+    () => offers.filter((offer) => !isInCart(state, { productId: offer.productId, storeId: offer.storeId, storeName: offer.storeName, unit: offer.unit }) && !hidden.has(offer.id)).sort((a, b) => a.km - b.km || a.productId.localeCompare(b.productId)),
     [offers, state, hidden],
   );
   useEffect(() => {
@@ -265,7 +266,7 @@ export function RadarStores({
         : t("deals.freshCatalog");
 
   const radiusText = formatRadius(radiusMetersOf(state.settings.radiusMeters), state.settings.distanceUnit, !prefersMetricDistance(state.settings));
-  const inCartCount = offers.filter((offer) => dealInCart(state, offer.productId, offer.storeId, offer.storeName, offer.unit)).length;
+  const inCartCount = offers.filter((offer) => isInCart(state, { productId: offer.productId, storeId: offer.storeId, storeName: offer.storeName, unit: offer.unit })).length;
   const dealEmpty = status === "loading" && !offers.length
     ? t("deals.loading")
     : status === "fail" && !offers.length

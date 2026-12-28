@@ -2,8 +2,8 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { useCart } from "@/lib/ekonomka/context";
 import { useT } from "@/lib/ekonomka/i18n";
-import { addLedgerEntry, addToList } from "@/lib/ekonomka/mutate";
-import { parseDecimal } from "@/lib/ekonomka/money";
+import { addLedgerEntry, addToCart } from "@/lib/ekonomka/mutate";
+import { parseDecimal, toMinor } from "@/lib/ekonomka/money";
 import { categoryIconName, categoryName, customCategories } from "@/lib/ekonomka/categories";
 import { SPEND_IDS, SPEND_SUBS, type SpendId } from "@/lib/ekonomka/types";
 import type { VoiceDraft } from "@/lib/ekonomka/voice";
@@ -15,7 +15,7 @@ import { CategoryMark } from "./category-mark";
 const EMPTY: VoiceDraft = { kind: "expense", amount: null, categoryId: "groceries", note: "", item: "" };
 
 export function LedgerSheet() {
-  const { state, update } = useCart();
+  const { state, update, replace } = useCart();
   const { close, open } = useSheet();
   const t = useT();
   const [draft, setDraft] = useState<VoiceDraft>(EMPTY);
@@ -27,8 +27,16 @@ export function LedgerSheet() {
   function save() {
     if (draft.kind === "item") {
       if (!draft.item.trim()) return;
-      update((current) => addToList(current, { customName: draft.item.trim(), quantity: 1, paidUnit: draft.amount ?? 1, regularUnit: null, reason: "manual" }));
-      toast(t("list.added"));
+      const before = state;
+      update((current) => addToCart(current, {
+        customName: draft.item.trim(),
+        quantity: 1,
+        paidMinor: draft.amount == null ? null : toMinor(draft.amount, current.settings.currency),
+        priceUnset: draft.amount == null,
+        regularMinor: null,
+        reason: "manual",
+      }));
+      toast(t("list.added"), { action: { label: t("home.undo"), onClick: () => replace(before) } });
       close();
       return;
     }

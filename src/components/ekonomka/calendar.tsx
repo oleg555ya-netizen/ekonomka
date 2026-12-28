@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useCart } from "@/lib/ekonomka/context";
 import { setBudgetRange, setBudgetSpan, setRolloverEnabled, setStartDay } from "@/lib/ekonomka/mutate";
-import { dayKey, daysInMonth, inPeriod, receiptAmountToBase, resolveBudgetWindow, startOfDay } from "@/lib/ekonomka/money";
+import { dayKey, daysInMonth, formatDate, inPeriod, receiptAmountToBase, resolveBudgetWindow, startOfDay } from "@/lib/ekonomka/money";
 import { receiptPaid, receiptSaved } from "@/lib/ekonomka/analytics";
 import { occurrencesBetween } from "@/lib/ekonomka/recurring";
 import { activeLocale, useT } from "@/lib/ekonomka/i18n";
@@ -98,6 +98,8 @@ export function PeriodPanel({
         update((current) => setBudgetRange(current, current.settings.budgetAnchor || key, key));
         setRangeEnd(false);
       }
+    } else if (editable) {
+      update((current) => setStartDay(current, Number(key.slice(-2))));
     }
     if (daySheet) open({ id: "day", date: key });
   }
@@ -117,28 +119,13 @@ export function PeriodPanel({
         ))}
       </div>
       {state.settings.budgetSpan === "custom" ? (
-        <div className="grid gap-2">
-          <p className="text-sm text-muted">{t("cal.pickRange")}</p>
-          <label className="grid gap-1 text-sm font-bold">
-            {t("cal.rangeStart")}
-            <input
-              type="date"
-              className="h-12 w-full rounded-2xl border border-line bg-paper px-3"
-              value={state.settings.budgetAnchor ?? keyOf(period.start)}
-              onChange={(event) => update((current) => setBudgetRange(current, event.target.value, current.settings.budgetRangeEnd || event.target.value))}
-            />
-          </label>
-          <label className="grid gap-1 text-sm font-bold">
-            {t("cal.rangeEnd")}
-            <input
-              type="date"
-              className="h-12 w-full rounded-2xl border border-line bg-paper px-3"
-              value={state.settings.budgetRangeEnd ?? keyOf(period.end)}
-              onChange={(event) => update((current) => setBudgetRange(current, current.settings.budgetAnchor || event.target.value, event.target.value))}
-            />
-          </label>
-        </div>
+        <p className="rounded-2xl bg-primary-soft px-3 py-2 text-sm font-bold text-ink">
+          {t("cal.span.custom")} · {formatDate(period.start, state.settings.region)} – {formatDate(period.end, state.settings.region)}
+        </p>
+      ) : editable ? (
+        <p className="text-sm text-muted">{t("cal.pickStart")}</p>
       ) : null}
+      {state.settings.budgetSpan === "custom" ? <p className="text-sm text-muted">{t("cal.pickRange")}</p> : null}
       {months.map((month) => (
         <Month
           key={`${month.year}-${month.month}`}
@@ -156,20 +143,7 @@ export function PeriodPanel({
       ))}
       {editable ? (
         <div className="grid gap-3">
-          <p className="text-sm font-bold">{t("cal.periodStarts")}</p>
-          <div className="grid grid-cols-7 gap-1">
-            {Array.from({ length: 31 }, (_, index) => index + 1).map((day) => (
-              <button
-                key={day}
-                type="button"
-                onClick={() => update((current) => setStartDay(current, day))}
-                className={`h-11 rounded-xl border text-sm font-bold ${day === state.settings.budgetStartDay ? "border-primary bg-primary text-paper" : "border-primary bg-primary-soft text-ink"}`}
-              >
-                {day}
-              </button>
-            ))}
-          </div>
-          <p className="text-sm text-muted">{t("cal.shortMonth")}</p>
+          {state.settings.budgetSpan === "custom" ? null : <p className="text-sm text-muted">{t("cal.shortMonth")}</p>}
           <button
             type="button"
             onClick={() => update((current) => setRolloverEnabled(current, !current.settings.rolloverEnabled))}
