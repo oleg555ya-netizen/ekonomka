@@ -48,33 +48,95 @@ function Frame({ lat, lng, radiusM }: { lat: number; lng: number; radiusM: numbe
   return null;
 }
 
+type PinCluster = { id: string; pins: MapPin[]; lat: number; lng: number };
+
+function clusterPins(map: L.Map, pins: MapPin[]): PinCluster[] {
+  const clusters: { pins: MapPin[]; x: number; y: number }[] = [];
+  for (const pin of pins) {
+    const point = map.latLngToContainerPoint([pin.lat, pin.lng]);
+    const hit = clusters.find((cluster) => Math.hypot(cluster.x - point.x, cluster.y - point.y) < 46);
+    if (!hit) {
+      clusters.push({ pins: [pin], x: point.x, y: point.y });
+      continue;
+    }
+    hit.pins.push(pin);
+    hit.x = (hit.x * (hit.pins.length - 1) + point.x) / hit.pins.length;
+    hit.y = (hit.y * (hit.pins.length - 1) + point.y) / hit.pins.length;
+  }
+  return clusters.map((cluster) => {
+    const lat = cluster.pins.reduce((sum, pin) => sum + pin.lat, 0) / cluster.pins.length;
+    const lng = cluster.pins.reduce((sum, pin) => sum + pin.lng, 0) / cluster.pins.length;
+    return { id: cluster.pins.map((pin) => pin.id).join("|"), pins: cluster.pins, lat, lng };
+  });
+}
+
 function PinLayer({ pins, selected, onSelect }: { pins: MapPin[]; selected: string | null; onSelect: (id: string) => void }) {
+  const map = useMap();
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const bump = () => setTick((value) => value + 1);
+    map.on("zoom", bump);
+    map.on("zoomend", bump);
+    map.on("moveend", bump);
+    map.on("resize", bump);
+    return () => {
+      map.off("zoom", bump);
+      map.off("zoomend", bump);
+      map.off("moveend", bump);
+      map.off("resize", bump);
+    };
+  }, [map]);
+  const clusters = clusterPins(map, pins);
+  const labeled = new Set<string>();
+  const boxes: { x: number; y: number; w: number; h: number }[] = [];
+  for (const cluster of clusters) {
+    const focus = cluster.pins.find((pin) => pin.id === selected) ?? cluster.pins[0];
+    if (!focus) continue;
+    const point = map.latLngToContainerPoint([cluster.lat, cluster.lng]);
+    const label = cluster.pins.length > 1 ? `${focus.name} · ${cluster.pins.length}` : focus.name;
+    const width = Math.min(168, 24 + label.length * 7.6);
+    const box = { x: point.x - width / 2 - 6, y: point.y - 42, w: width + 12, h: 34 };
+    const selectedHere = cluster.pins.some((pin) => pin.id === selected);
+    const hits = boxes.some((other) => box.x < other.x + other.w && box.x + box.w > other.x && box.y < other.y + other.h && box.y + box.h > other.y);
+    if (selectedHere || !hits) {
+      labeled.add(cluster.id);
+      boxes.push(box);
+    }
+  }
   return (
     <>
-      {pins.map((pin) => {
-        const on = pin.id === selected;
+      {clusters.map((cluster) => {
+        const focus = cluster.pins.find((pin) => pin.id === selected) ?? cluster.pins[0]!;
+        const on = cluster.pins.some((pin) => pin.id === selected);
+        const label = cluster.pins.length > 1 ? `${focus.name} · ${cluster.pins.length}` : focus.name;
         return (
           <CircleMarker
-            key={pin.id}
-            center={[pin.lat, pin.lng]}
-            radius={on ? 11 : 8}
+            key={cluster.id}
+            center={[cluster.lat, cluster.lng]}
+            radius={on ? 11 : cluster.pins.length > 1 ? 10 : 8}
             bubblingMouseEvents={false}
             pathOptions={{
               color: on ? "#16324f" : "#fffdf9",
               weight: 2,
-              fillColor: TONE_FILL[pin.tone] ?? TONE_FILL.mist,
+              fillColor: TONE_FILL[focus.tone] ?? TONE_FILL.mist,
               fillOpacity: 1,
             }}
             eventHandlers={{
               click: (event) => {
                 L.DomEvent.stop(event.originalEvent);
-                onSelect(pin.id);
+                if (cluster.pins.length > 1 && map.getZoom() < 17) {
+                  map.setView([cluster.lat, cluster.lng], Math.min(18, map.getZoom() + 2), { animate: true });
+                  return;
+                }
+                onSelect(focus.id);
               },
             }}
           >
-            <Tooltip permanent direction="top" offset={[0, -6]} className={on ? "store-pin store-pin-on" : "store-pin"}>
-              {pin.name}
-            </Tooltip>
+            {labeled.has(cluster.id) ? (
+              <Tooltip permanent direction="top" offset={[0, -6]} className={on ? "store-pin store-pin-on" : "store-pin"}>
+                {label}
+              </Tooltip>
+            ) : null}
           </CircleMarker>
         );
       })}

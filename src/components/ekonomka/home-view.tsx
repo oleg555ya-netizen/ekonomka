@@ -3,13 +3,15 @@ import { Link } from "@tanstack/react-router";
 import { Settings, CalendarDays, ChevronDown, ChevronRight } from "lucide-react";
 import { AccountChip } from "./account-chip";
 import { toast } from "sonner";
-import { budgetSnapshot, inPantry, nearby, onShoppingList, productLabel, storesOnMap, suggestPrice } from "@/lib/ekonomka/analytics";
-import { dealInCart, radarScopeOf, readRadarPool, visibleRadarOffers } from "@/lib/ekonomka/deal-cards";
+import { budgetSnapshot, inPantry, isStockProduct, nearby, productLabel, storesOnMap, suggestPrice } from "@/lib/ekonomka/analytics";
+import { isInCart } from "@/lib/ekonomka/cart";
+import { radarScopeOf, readRadarPool, visibleRadarOffers, type RadarOffer } from "@/lib/ekonomka/deal-cards";
 import { radiusMetersOf } from "@/lib/ekonomka/upgrade";
 import { useCart } from "@/lib/ekonomka/context";
 import { round2, toCents } from "@/lib/ekonomka/ids";
-import { acceptRollover, addToList, declineRollover } from "@/lib/ekonomka/mutate";
-import { convertMinor, formatDate, formatMoney, formatNearbyDistance, formatRadius, fromMinor, prefersMetricDistance } from "@/lib/ekonomka/money";
+import { acceptRollover, declineRollover } from "@/lib/ekonomka/mutate";
+import { convertMinor, dayKey, formatDate, formatMoney, formatNearbyDistance, formatRadius, fromMinor, prefersMetricDistance, startOfDay, toMinor } from "@/lib/ekonomka/money";
+import { plannedSpendWindowMinor } from "@/lib/ekonomka/planned";
 import { formatMinor, periodMandatoryMinor, reminderOccurrences, upcomingOccurrences } from "@/lib/ekonomka/recurring";
 import { forecastFor, purchasesOf } from "@/lib/ekonomka/predict";
 import { dealsCountText, getLanguage, useT } from "@/lib/ekonomka/i18n";
@@ -20,7 +22,8 @@ import { armRadar, setCartPane, setDealsView, setWalletTab } from "@/lib/ekonomk
 import { useSheet } from "./sheet-context";
 import { BrandMark } from "./brand-mark";
 import { RecurringIcsButton, RecurringLine } from "./recurring-actions";
-import { Cash, StoreMark, buzz } from "./ui";
+import { Cash, StoreMark } from "./ui";
+import { useAddToCart } from "./use-add-to-cart";
 
 function soonOut(product: { depletedAt: string | null }, forecast: ReturnType<typeof forecastFor>) {
   if (product.depletedAt) return false;
@@ -126,6 +129,7 @@ function periodLabel(span: 1 | 3 | 6 | 12 | "custom", daysTotal: number) {
 
 export function HomeView() {
   const { state, update } = useCart();
+  const addPlanned = useAddToCart();
   const { open } = useSheet();
   const t = useT();
   const [lowOpen, setLowOpen] = useState(false);
@@ -135,24 +139,25 @@ export function HomeView() {
   const upcoming = upcomingOccurrences(state, new Date(now), 7);
   const reminders = reminderOccurrences(state, new Date(now));
   const mandatory = periodMandatoryMinor(state, snap.start, snap.end, state.settings.currency, true);
-  const hasOwnStock = state.products.some((product) => inPantry(state, product));
-  const inCart = (productId: string) => onShoppingList(state, productId);
+  const plannedSpends = plannedSpendWindowMinor(state, snap.start, snap.end, state.settings.currency);
+  const hasOwnStock = state.products.some((product) => inPantry(state, product) && isStockProduct(state, product));
+  const inCart = (product: { id: string; unit: string }) => isInCart(state, { productId: product.id, unit: product.unit }, true);
   const watched = useMemo(
     () =>
       state.products
-        .filter((product) => inPantry(state, product))
+        .filter((product) => inPantry(state, product) && isStockProduct(state, product))
         .map((product) => ({ product, forecast: forecastFor(state, product.id, now) })),
     [state, now],
   );
   const low = useMemo(
     () =>
       watched
-        .filter((item) => soonOut(item.product, item.forecast) && !inCart(item.product.id))
+        .filter((item) => soonOut(item.product, item.forecast) && !inCart(item.product))
         .sort((a, b) => (b.forecast?.ratio ?? 0) - (a.forecast?.ratio ?? 0)),
     [watched, state],
   );
   const lowWaiting = useMemo(
-    () => watched.some((item) => soonOut(item.product, item.forecast) && inCart(item.product.id)),
+    () => watched.some((item) => soonOut(item.product, item.forecast) && inCart(item.product)),
     [watched, state],
   );
   const [poolCards, setPoolCards] = useState(() => readRadarPool(state.settings.country));
@@ -161,21 +166,18 @@ export function HomeView() {
   }, [state.settings.country]);
   const radarScope = radarScopeOf(state);
   const poolOffers = useMemo(() => visibleRadarOffers(state, now, poolCards, radarScope), [state, now, poolCards, radarScope]);
-  const deals = useMemo(
-    () =>
-      poolOffers
-        .map((offer) => ({ offer, placed: dealInCart(state, offer.productId, offer.storeId, offer.storeName, offer.unit) }))
-        .sort((a, b) => Number(a.placed) - Number(b.placed) || a.offer.promoCents - b.offer.promoCents)
-        .slice(0, 4),
+  const openOffers = useMemo(
+    () => poolOffers.filter((offer) => !isInCart(state, { productId: offer.productId, storeId: offer.storeId, storeName: offer.storeName, unit: offer.unit })).sort((a, b) => a.promoCents - b.promoCents),
     [poolOffers, state],
   );
+  const deals = useMemo(() => openOffers.slice(0, 4), [openOffers]);
   const needsHistory = useMemo(
     () =>
       hasOwnStock &&
       low.length === 0 &&
       !lowWaiting &&
       state.products.some((product) => {
-        if (!inPantry(state, product) || product.depletedAt) return false;
+        if (!inPantry(state, product) || !isStockProduct(state, product) || product.depletedAt) return false;
         const forecast = forecastFor(state, product.id, now);
         return Boolean(forecast && (forecast.coldStart || forecast.status === "insufficient"));
       }),
@@ -184,40 +186,67 @@ export function HomeView() {
   const radiusKm = radiusMetersOf(state.settings.radiusMeters) / 1000;
   const near = useMemo(() => {
     return nearestByChain(
-      nearby(state, radiusKm).filter(({ store }) => poolOffers.some((offer) => offer.storeId === store.id || chainKey(offer.storeName) === chainKey(store.name))),
+      nearby(state, radiusKm).filter(({ store }) => openOffers.some((offer) => offer.storeId === store.id || chainKey(offer.storeName) === chainKey(store.name))),
       (row) => row.store.name,
     ).slice(0, 8);
-  }, [state, radiusKm, poolOffers]);
+  }, [state, radiusKm, openOffers]);
   const placedStores = useMemo(() => storesOnMap(state), [state]);
   const offersForStore = (store: { id: string; name: string }) =>
-    poolOffers.filter((offer) => offer.storeId === store.id || chainKey(offer.storeName) === chainKey(store.name));
+    openOffers.filter((offer) => offer.storeId === store.id || chainKey(offer.storeName) === chainKey(store.name));
   const dealCount = (store: { id: string; name: string }) => offersForStore(store).length;
+  const unsetCart = state.list.filter((item) => item.priceUnset && !item.leaveOut && !item.held).length;
+  const todayKey = dayKey(startOfDay(new Date(now)));
+  const overdueBills = upcoming.filter((row) => !row.paid && row.dueKey < todayKey);
+  const soonBills = upcoming.filter((row) => !row.paid && row.dueKey >= todayKey);
+  const variableBills = upcoming.filter((row) => !row.paid && row.payment.isVariableAmount);
+  const usedMinor = toCents(snap.spent, state.settings.currency) + toCents(snap.cart, state.settings.currency) + mandatory.due + plannedSpends.plan;
+  const budgetPressure = snap.available < 0 || (toCents(snap.total, state.settings.currency) > 0 && usedMinor * 100 >= toCents(snap.total, state.settings.currency) * 85);
 
-  function addProduct(productId: string, reason: "prediction" | "discount", storeId?: string, paid?: number, regular?: number | null) {
+  function addProduct(productId: string) {
     const product = state.products.find((entry) => entry.id === productId);
+    if (!product || inCart(product)) return;
     const suggestion = suggestPrice(state, productId);
-    const last = reason === "prediction" ? purchasesOf(state, productId).at(-1) : undefined;
-    const price = Number.isFinite(paid ?? suggestion.paid) ? (paid ?? suggestion.paid) : 0;
-    const known = price > 0;
-    update((current) =>
-      addToList(current, {
-        productId,
-        catalogId: product?.catalogId,
-        customName: product ? undefined : (t(`item.${productId}`) !== `item.${productId}` ? t(`item.${productId}`) : undefined),
-        quantity: last && last.qty > 0 ? round2(last.qty) : 1,
-        paidUnit: known ? price : 0,
-        priceUnset: paid == null && !known,
-        regularUnit: regular === undefined ? suggestion.regular : regular,
-        storeId: storeId ?? last?.storeId,
-        reason,
-        unit: product?.unit,
-        categoryId: categoryForLine({ productId, catalogId: product?.catalogId }, product?.categoryId),
-        skipIfPresent: reason === "discount",
-      }),
-    );
-    buzz();
-    const name = product ? productLabel(product, t) : "";
-    toast(name ? t("list.filledOne", { name }) : t("home.added"));
+    const last = purchasesOf(state, productId).at(-1);
+    const currency = state.settings.currency;
+    const paidMinor = Number.isFinite(suggestion.paid) && suggestion.paid > 0 ? toMinor(suggestion.paid, currency) : null;
+    const regularMinor = suggestion.regular != null && Number.isFinite(suggestion.regular) && suggestion.regular > 0 ? toMinor(suggestion.regular, currency) : null;
+    const name = productLabel(product, t);
+    addPlanned({
+      productId,
+      catalogId: product.catalogId,
+      quantity: last && last.qty > 0 ? last.qty : 1,
+      paidMinor,
+      priceUnset: paidMinor == null,
+      regularMinor,
+      storeId: last?.storeId,
+      reason: "prediction",
+      unit: product.unit,
+      categoryId: categoryForLine({ productId, catalogId: product.catalogId }, product.categoryId),
+    }, name ? t("list.filledOne", { name }) : t("home.added"));
+  }
+
+  function addDeal(offer: RadarOffer) {
+    if (isInCart(state, { productId: offer.productId, storeId: offer.storeId, storeName: offer.storeName, unit: offer.unit })) {
+      toast(t("home.alreadyCart"));
+      return;
+    }
+    const money = state.settings.currency;
+    const paidMinor = convertMinor(Math.round(offer.promoCents), offer.currency, money);
+    const regularMinor = convertMinor(Math.round(offer.regularCents), offer.currency, money);
+    const named = t(`item.${offer.productId}`);
+    addPlanned({
+      productId: offer.productId,
+      storeId: offer.storeId,
+      storeName: offer.storeName,
+      unit: offer.unit,
+      quantity: 1,
+      paidMinor,
+      priceUnset: paidMinor <= 0,
+      regularMinor: regularMinor > 0 ? regularMinor : null,
+      customName: named !== `item.${offer.productId}` ? named : undefined,
+      reason: "discount",
+      categoryId: categoryForLine({ productId: offer.productId }, state.products.find((entry) => entry.id === offer.productId)?.categoryId),
+    });
   }
 
   return (
@@ -307,11 +336,47 @@ export function HomeView() {
             <Meter amount={snap.cart} total={snap.total} currency={state.settings.currency} tone="accent" label={t("home.meterPct", { pct: meterPct(snap.cart, snap.total, state.settings.currency) })} />
           </Link>
         </div>
-        <p className="mt-3 flex flex-wrap items-baseline gap-x-1.5 text-sm leading-snug">
+        <p className={`mt-3 flex flex-wrap items-baseline gap-x-1.5 text-sm leading-snug ${snap.available < 0 ? "text-alert" : ""}`}>
           <span>{t(snap.daysLeft === 1 ? "home.dayLeftShort" : "home.daysLeftShort", { count: snap.daysLeft })}</span>
           <span aria-hidden="true" className="text-muted">·</span>
-          <span>{t("home.perDay", { amount: formatMoney(snap.daily, state.settings.currency) })}</span>
+          <span>{t("home.dailyLimit", { amount: formatMoney(snap.daily, state.settings.currency) })}</span>
         </p>
+        <ul className="mt-3 grid gap-1 text-sm">
+          <li className="flex items-baseline justify-between gap-3">
+            <span className="text-muted">{t("home.freeFact")}</span>
+            <span className="font-bold tabular-nums">{formatMoney(snap.spent, state.settings.currency)}</span>
+          </li>
+          <li className="flex items-baseline justify-between gap-3">
+            <span className="text-muted">{t("home.freeCart")}</span>
+            <span className="font-bold tabular-nums">{formatMoney(snap.cart, state.settings.currency)}</span>
+          </li>
+          <li className="flex items-baseline justify-between gap-3">
+            <span className="text-muted">{t("home.freeBills")}</span>
+            <span className="font-bold tabular-nums">{formatMoney(formatMinor(mandatory.due, state.settings.currency), state.settings.currency)}</span>
+          </li>
+          {plannedSpends.plan > 0 ? (
+            <li className="flex items-baseline justify-between gap-3">
+              <span className="text-muted">{t("home.freePlanned")}</span>
+              <span className="font-bold tabular-nums">{formatMoney(formatMinor(plannedSpends.plan, state.settings.currency), state.settings.currency)}</span>
+            </li>
+          ) : null}
+          {snap.back > 0 ? (
+            <li className="flex items-baseline justify-between gap-3">
+              <span className="text-muted">{t("home.returnMoney")}</span>
+              <span className="font-bold tabular-nums">{formatMoney(snap.back, state.settings.currency)}</span>
+            </li>
+          ) : null}
+          <li className="flex items-baseline justify-between gap-3">
+            <span className="font-bold">{t("home.freeResult")}</span>
+            <span className={`font-bold tabular-nums ${snap.available < 0 ? "text-alert" : "text-primary"}`}>{formatMoney(snap.available, state.settings.currency)}</span>
+          </li>
+        </ul>
+        {mandatory.due > 0 || plannedSpends.plan > 0 ? <p className="mt-2 text-sm text-muted">{t("home.forecastMark")}</p> : null}
+        {budgetPressure ? (
+          <p className={`mt-2 text-sm font-bold ${snap.available < 0 ? "text-alert" : "text-ink"}`}>
+            {snap.available < 0 ? t("home.budgetOver") : t("home.budgetTight")}
+          </p>
+        ) : null}
         {snap.back > 0 ? (
           <p className="mt-2 text-sm font-bold text-primary">{t("home.returnMoney")} · {formatMoney(snap.back, state.settings.currency)}</p>
         ) : null}
@@ -334,6 +399,33 @@ export function HomeView() {
         <section className="rounded-card bg-accent-soft p-4">
           <p className="font-bold">{t("bill.remindBanner", { count: reminders.length })}</p>
           <p className="mt-1 text-sm text-muted">{reminders.map((row) => row.payment.title).join(" · ")}</p>
+        </section>
+      ) : null}
+
+      {overdueBills.length || soonBills.length || variableBills.length || unsetCart > 0 ? (
+        <section className="grid gap-2 rounded-card bg-card p-4 shadow-card">
+          <h2 className="font-display text-2xl">{t("home.hintsTitle")}</h2>
+          {overdueBills.length ? (
+            <div className="grid gap-2">
+              <p className="text-sm font-bold text-alert">{t("home.hintOverdue", { count: overdueBills.length })}</p>
+              {overdueBills.slice(0, 3).map((row) => <RecurringLine key={`late-${row.payment.id}-${row.periodKey}`} row={row} />)}
+            </div>
+          ) : null}
+          {soonBills.length ? (
+            <div className="grid gap-2">
+              <p className="text-sm font-bold">{t("home.hintSoon", { count: soonBills.length })}</p>
+              {soonBills.slice(0, 3).map((row) => <RecurringLine key={`soon-${row.payment.id}-${row.periodKey}`} row={row} />)}
+            </div>
+          ) : null}
+          {variableBills.length ? <p className="text-sm font-bold text-muted">{t("home.hintVariable", { count: variableBills.length })}</p> : null}
+          {unsetCart > 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-bold">{t("home.hintNoPrice", { count: unsetCart })}</p>
+              <Link to="/list" className="inline-flex min-h-11 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink" onClick={() => setCartPane("list")}>
+                {t("home.openCart")}
+              </Link>
+            </div>
+          ) : null}
         </section>
       ) : null}
 
@@ -366,7 +458,7 @@ export function HomeView() {
           ) : (
             <ul className="grid gap-2">
               {low.map((item) => (
-                <StockLine key={item.product.id} item={item} onAdd={() => addProduct(item.product.id, "prediction")} />
+                <StockLine key={item.product.id} item={item} onAdd={() => addProduct(item.product.id)} />
               ))}
             </ul>
           )}
@@ -381,7 +473,10 @@ export function HomeView() {
           </Link>
         </div>
         <div className="grid min-w-0 max-w-full grid-cols-1 gap-2 md:grid-cols-2">
-          {deals.map(({ offer, placed }) => {
+          {deals.length === 0 ? (
+            <p className="text-sm leading-snug text-pretty text-muted md:col-span-2">{t(poolOffers.length ? "home.dealsInCart" : "deals.noneDeals")}</p>
+          ) : null}
+          {deals.map((offer) => {
             const store = placedStores.find((item) => item.id === offer.storeId);
             const money = state.settings.currency;
             const promoMinor = convertMinor(Math.round(offer.promoCents), offer.currency, money);
@@ -401,12 +496,10 @@ export function HomeView() {
                 </div>
                 <button
                   type="button"
-                  className={placed ? "inline-flex min-h-11 shrink-0 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-center text-sm font-bold text-ink" : "inline-flex min-h-11 shrink-0 items-center justify-center rounded-full bg-accent px-3 text-center text-sm font-bold text-paper"}
-                  aria-pressed={placed}
-                  disabled={placed}
-                  onClick={() => addProduct(offer.productId, "discount", offer.storeId.startsWith("area:") ? undefined : offer.storeId, promo, regular)}
+                  className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-full bg-accent px-3 text-center text-sm font-bold text-paper"
+                  onClick={() => addDeal(offer)}
                 >
-                  {placed ? t("deals.addedBtn") : t("common.add")}
+                  {t("common.add")}
                 </button>
               </article>
             );

@@ -107,12 +107,12 @@ export function PageHeader({ kicker, title, action, className }: { kicker?: stri
 }
 
 export const sheetPanel =
-  "scroll-pane max-h-[min(88dvh,100%)] w-full max-w-full touch-pan-y rounded-t-card bg-paper pt-4 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pb-[max(2rem,env(safe-area-inset-bottom))] shadow-phone md:mb-4 md:max-w-3xl md:rounded-card";
+  "scroll-pane max-h-[min(88dvh,100%)] w-full max-w-full touch-pan-y rounded-t-card bg-paper pt-4 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(6.5rem+env(safe-area-inset-bottom))] shadow-phone md:mb-4 md:max-w-3xl md:rounded-card";
 
 export function SheetFrame({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const t = useT();
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-ink/40 md:items-center" onClick={onClose} role="presentation">
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 md:items-center" onClick={onClose} role="presentation">
       <div
         role="dialog"
         aria-label={title}

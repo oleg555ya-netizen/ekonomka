@@ -8,8 +8,8 @@ import { catalogCategory } from "@/lib/ekonomka/categories";
 import { useCart } from "@/lib/ekonomka/context";
 import { fromCents, lineCents, toCents } from "@/lib/ekonomka/ids";
 import { activeLocale, useT } from "@/lib/ekonomka/i18n";
-import { addMoreToLine, addToList, matchPlannedItem, payCheckedCart, removeListItem, toggleChecked, updateListItem } from "@/lib/ekonomka/mutate";
-import { formatMoney } from "@/lib/ekonomka/money";
+import { addMoreToLine, addToCart, matchPlannedItem, payCheckedCart, removeListItem, toggleChecked, updateListItem } from "@/lib/ekonomka/mutate";
+import { formatMoney, toMinor } from "@/lib/ekonomka/money";
 import { getCartEditor, getCartPane, setCartPane, subscribeCartEditor, subscribeCartPane, takeCartEditor } from "@/lib/ekonomka/nav";
 import { categoryForNamedLine, guessSpend, isPlannedReturn, isPlaceholderName, matchQuickName } from "@/lib/ekonomka/quick-catalog";
 import type { ListItem, Unit } from "@/lib/ekonomka/types";
@@ -53,6 +53,7 @@ export function ListView() {
   const editorTick = useSyncExternalStore(subscribeCartEditor, getCartEditor, () => 0);
   const listRef = useRef<HTMLElement>(null);
   const voice = useRef<{ stop: () => void } | null>(null);
+  const paying = useRef(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [listening, setListening] = useState(false);
   const [voiceHint, setVoiceHint] = useState("");
@@ -82,6 +83,10 @@ export function ListView() {
     }
     setDups((current) => current.filter((offer) => state.list.some((item) => item.id === offer.lineId)));
   }, [state.list, stockOpen, voiceOpen]);
+
+  useEffect(() => {
+    paying.current = false;
+  }, [state.list, state.receipts]);
 
   const currency = state.settings.currency;
   const planCents = useMemo(() => plannedCartCents(state.list, currency), [state.list, currency]);
@@ -215,27 +220,30 @@ export function ListView() {
       else fresh.push(row);
     }
     if (fresh.length) {
+      const before = state;
+      const currency = state.settings.currency;
       update((current) =>
         fresh.reduce(
           (next, row) =>
-            addToList(next, {
+            addToCart(next, {
               catalogId: row.catalogId,
               productId: row.productId,
               customName: row.name,
               quantity: row.quantity,
               unit: row.unit,
-              paidUnit: row.paidUnit,
+              paidMinor: row.priceUnset ? null : toMinor(row.paidUnit, currency),
               priceUnset: row.priceUnset,
-              regularUnit: row.regularUnit,
+              regularMinor: row.regularUnit == null ? null : toMinor(row.regularUnit, currency),
               reason: "manual",
               categoryId: row.categoryId,
-              skipIfPresent: true,
             }),
           current,
         ),
       );
       buzz();
-      toast(t("list.quickAdded", { count: fresh.length }));
+      toast(t("list.quickAdded", { count: fresh.length }), {
+        action: { label: t("home.undo"), onClick: () => replace(before) },
+      });
     }
     if (!fresh.length && !pending.length) {
       toast(t("list.voiceNone"));
@@ -271,16 +279,17 @@ export function ListView() {
   function addVarietyDup() {
     const offer = dups[0];
     if (!offer) return;
+    const currency = state.settings.currency;
     update((current) =>
-      addToList(current, {
+      addToCart(current, {
         catalogId: offer.catalogId,
         productId: offer.productId,
         customName: offer.name,
         quantity: offer.quantity,
         unit: offer.unit,
-        paidUnit: offer.paidUnit,
+        paidMinor: offer.priceUnset ? null : toMinor(offer.paidUnit, currency),
         priceUnset: offer.priceUnset,
-        regularUnit: offer.regularUnit,
+        regularMinor: offer.regularUnit == null ? null : toMinor(offer.regularUnit, currency),
         reason: "manual",
         categoryId: offer.categoryId,
         asSeparate: true,
@@ -291,6 +300,7 @@ export function ListView() {
   }
 
   function payCart() {
+    if (paying.current) return;
     const payable = state.list.filter(
       (item) =>
         item.checked &&
@@ -307,8 +317,10 @@ export function ListView() {
       return;
     }
     const before = state;
+    paying.current = true;
     const next = payCheckedCart(state);
     if (next === state) {
+      paying.current = false;
       toast(t("list.payNeedPrice"));
       return;
     }
@@ -338,7 +350,7 @@ export function ListView() {
   const payUnset = state.list.filter((item) => item.checked && !item.leaveOut && (item.priceUnset || !Number.isFinite(item.paidUnit))).length;
 
   return (
-    <main className="mx-auto grid w-full min-w-0 max-w-full gap-3 overflow-x-hidden px-4 pt-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] sm:px-6 md:px-8">
+    <main className="mx-auto grid w-full min-w-0 max-w-full gap-3 overflow-x-hidden px-4 pt-4 pb-[calc(8rem+env(safe-area-inset-bottom))] sm:px-6 md:px-8">
       {stockOpen ? (
         <>
           <BrandMark />

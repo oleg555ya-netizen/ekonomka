@@ -61,7 +61,7 @@ function Frame({ children }: { children: ReactNode }) {
           {billReminders > 0 && !login && !onboarding && !showEntry ? (
             <p className="mx-4 mt-2 rounded-full bg-accent-soft px-3 py-2 text-center text-sm font-bold text-ink">{t(`bill.remindCount.${countForm(billReminders, getLanguage())}`, { count: billReminders })}</p>
           ) : null}
-          <SectionBoundary>
+          <SectionBoundary key={path}>
             {login ? children : showEntry ? <LoginScreen /> : !client || !ready || !state ? <BootSkeleton /> : onboarding ? <Onboarding /> : children}
             {ready && state && !login && !showEntry ? <ConsentPrompt /> : null}
           </SectionBoundary>

@@ -1,4 +1,4 @@
-import { activeDeals, mapCenter, storeMineRadar, storesOnMap } from "./analytics";
+import { activeDeals, mapCenter, onShoppingList, storeMineRadar, storesOnMap } from "./analytics";
 import { chainKey } from "./catalog";
 import { fromMinor, haversineKm, toMinor } from "./money";
 import { radiusMetersOf } from "./upgrade";
@@ -169,6 +169,12 @@ export function dealInCart(state: AppState, productId: string, storeId = "", sto
     if (!sameDealUnit(dealUnit, item.unit?.trim() ?? "")) return false;
     return sameDealStore(state, dealStoreId, dealStoreName, item.targetStoreId?.trim() ?? "");
   });
+}
+
+/** A home or radar offer leaves the visible pool once that product is already on the planned cart. */
+export function offerInCart(state: AppState, offer: { productId: string; storeId?: string; storeName?: string; unit?: string }) {
+  if (dealInCart(state, offer.productId, offer.storeId ?? "", offer.storeName ?? "", offer.unit ?? "")) return true;
+  return onShoppingList(state, offer.productId);
 }
 
 export const RADAR_POOL_KEY = "ekonomka.radar-pool.v1";

@@ -6,7 +6,7 @@ import { CURRENCIES } from "@/lib/ekonomka/catalog";
 import { useCart } from "@/lib/ekonomka/context";
 import { budgetSnapshot, listItemName, productLabel, suggestPrice } from "@/lib/ekonomka/analytics";
 import { fromCents, lineCents, normalizeName, round2, toCents } from "@/lib/ekonomka/ids";
-import { dayKey, formatMoney, parseDecimal, rateBetween } from "@/lib/ekonomka/money";
+import { dayKey, formatMoney, parseDecimal, rateBetween, toMinor } from "@/lib/ekonomka/money";
 import {
   BARCODE_FORMATS,
   PAY_NETWORKS,
@@ -14,7 +14,7 @@ import {
   addLoyalty,
   addStore,
   atCardLimit,
-  addToList,
+  addToCart,
   checkout,
   updateListItem,
   commitPurchase,
@@ -125,7 +125,7 @@ function MenuSheet({ onClose }: { onClose: () => void }) {
 }
 
 function PlanSheet({ onClose }: { onClose: () => void }) {
-  const { state, update } = useCart();
+  const { state, update, replace } = useCart();
   const t = useT();
   const [name, setName] = useState("");
   const [price, setPrice] = useState("");
@@ -143,11 +143,12 @@ function PlanSheet({ onClose }: { onClose: () => void }) {
     }
     const paid = price.trim() === "" ? null : parseDecimal(price);
     const custom = state.settings.customCategories?.find((item) => item.id === categoryId);
+    const before = state;
     update((current) =>
-      addToList(current, {
+      addToCart(current, {
         customName: title,
         quantity,
-        paidUnit: paid == null ? 0 : paid,
+        paidMinor: paid == null ? null : toMinor(paid, current.settings.currency),
         priceUnset: paid == null,
         reason: "manual",
         unit: unitTouched ? unit : inferUnit(title),
@@ -156,6 +157,7 @@ function PlanSheet({ onClose }: { onClose: () => void }) {
       }),
     );
     buzz();
+    toast(t("home.added"), { action: { label: t("home.undo"), onClick: () => replace(before) } });
     onClose();
   }
 

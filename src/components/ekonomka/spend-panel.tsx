@@ -4,8 +4,8 @@ import { detectCode, detectCodeFile, parseReceiptQr } from "@/lib/ekonomka/coupo
 import { useCart } from "@/lib/ekonomka/context";
 import { useT } from "@/lib/ekonomka/i18n";
 import { listItemName, productLabel } from "@/lib/ekonomka/analytics";
-import { formatMoney, parseDecimal } from "@/lib/ekonomka/money";
-import { addLedgerEntry, addToList, productByBarcode, toggleChecked } from "@/lib/ekonomka/mutate";
+import { formatMoney, parseDecimal, toMinor } from "@/lib/ekonomka/money";
+import { addLedgerEntry, addToCart, productByBarcode, toggleChecked } from "@/lib/ekonomka/mutate";
 import { categoryIconName, categoryName } from "@/lib/ekonomka/categories";
 import { SPEND_IDS, type SpendId, type Unit } from "@/lib/ekonomka/types";
 import { useSheet } from "./sheet-context";
@@ -38,7 +38,7 @@ function blankDraft(vendor = ""): Draft {
 }
 
 export function SpendPanel({ categoryId, onBack, onOpenCart }: { categoryId: SpendId; onBack: () => void; onOpenCart: () => void }) {
-  const { state, update } = useCart();
+  const { state, update, replace } = useCart();
   const { open } = useSheet();
   const t = useT();
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -134,6 +134,7 @@ export function SpendPanel({ categoryId, onBack, onOpenCart }: { categoryId: Spe
       toast(t("cart.billNeed"));
       return;
     }
+    const before = state;
     update((current) => {
       let next = current;
       for (const row of ready) {
@@ -141,11 +142,11 @@ export function SpendPanel({ categoryId, onBack, onOpenCart }: { categoryId: Spe
         const qty = parseDecimal(row.qty);
         const product = productByBarcode(next, row.name.trim());
         const store = next.stores.find((item) => row.vendor && item.name.toLowerCase() === row.vendor.trim().toLowerCase());
-        next = addToList(next, {
+        next = addToCart(next, {
           productId: product?.id,
           customName: product ? undefined : row.name.trim(),
           quantity: qty && qty > 0 ? qty : 1,
-          paidUnit: price ?? 0,
+          paidMinor: price == null ? null : toMinor(price, next.settings.currency),
           priceUnset: price == null,
           storeId: store?.id,
           reason: "manual",
@@ -157,7 +158,7 @@ export function SpendPanel({ categoryId, onBack, onOpenCart }: { categoryId: Spe
     });
     setDrafts([]);
     setLine(blankDraft());
-    toast(t("cart.billPlan"));
+    toast(t("cart.billPlan"), { action: { label: t("home.undo"), onClick: () => replace(before) } });
   }
 
   function saveExpense(rows: Draft[]) {
