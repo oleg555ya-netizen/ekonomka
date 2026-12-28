@@ -191,7 +191,7 @@ export function RadarStores({
   const currencyFallback = offers.length > 0 && offers.every((offer) => offer.currency !== state.settings.currency);
   const hidden = useMemo(() => new Set(hiddenIds), [hiddenIds]);
   const openOffers = useMemo(
-    () => offers.filter((offer) => !isInCart(state, { productId: offer.productId, storeId: offer.storeId, storeName: offer.storeName, unit: offer.unit }) && !hidden.has(offer.id)).sort((a, b) => a.km - b.km || a.productId.localeCompare(b.productId)),
+    () => offers.filter((offer) => !isInCart(state, { productId: offer.productId, storeId: offer.storeId, storeName: offer.storeName, unit: offer.unit }, false, true) && !hidden.has(offer.id)).sort((a, b) => a.km - b.km || a.productId.localeCompare(b.productId)),
     [offers, state, hidden],
   );
   useEffect(() => {
@@ -266,7 +266,7 @@ export function RadarStores({
         : t("deals.freshCatalog");
 
   const radiusText = formatRadius(radiusMetersOf(state.settings.radiusMeters), state.settings.distanceUnit, !prefersMetricDistance(state.settings));
-  const inCartCount = offers.filter((offer) => isInCart(state, { productId: offer.productId, storeId: offer.storeId, storeName: offer.storeName, unit: offer.unit })).length;
+  const inCartCount = offers.filter((offer) => isInCart(state, { productId: offer.productId, storeId: offer.storeId, storeName: offer.storeName, unit: offer.unit }, false, true)).length;
   const dealEmpty = status === "loading" && !offers.length
     ? t("deals.loading")
     : status === "fail" && !offers.length
@@ -344,7 +344,7 @@ export function RadarStores({
                   <p className="text-sm">
                     <span className="font-bold">{formatMoney(promo, money)}</span>{" "}
                     <span className="text-muted line-through">{formatMoney(regular, money)}</span>
-                    <span className="text-muted"> · {t(`unit.${offer.unit}`)}</span>
+                    <span className="whitespace-nowrap text-muted"> · {t(`unit.${offer.unit}`)}</span>
                   </p>
                 </div>
                 <div className="grid grid-cols-2 gap-2">

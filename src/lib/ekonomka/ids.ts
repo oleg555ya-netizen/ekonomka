@@ -31,5 +31,6 @@ export function round2(value: number, currency?: CurrencyCode) {
 
 export function lineCents(unit: number, quantity: number, currency?: CurrencyCode) {
   if (!Number.isFinite(unit) || !Number.isFinite(quantity)) return 0;
-  return Math.round(toCents(unit, currency) * quantity);
+  const digits = currency ? minorDigits(currency) : 2;
+  return Math.round(unit * quantity * 10 ** digits);
 }

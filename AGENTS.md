@@ -386,6 +386,7 @@ All amounts below are integer minor units for the active currency.
 - Do not add a parallel matcher (`onShoppingList`, ad-hoc name compare, store-only compare) on Home, Запасы, product, deals, radar, ledger, or spend.
 - Every Stock card, including items already in the cart, shows one «В корзину» button of the same height. An in-cart badge stays visible, and adding again still goes through `addToCart` with the undo toast.
 - Home «Заканчивается» and Stock «Заканчивается» use the same `runningLowItems` selector, deduped by `itemKey`. Adding to the cart does not remove a row. The item leaves that list only after a restock receipt, a manual stock update above the critical level, or an explicit Hide/Postpone (with undo).
+- Quantity and measure use the shared `QtyPill` / `UnitPick` control. Changing a compatible unit converts quantity and unit price so the line total stays in whole minor units. A later add of the same product merges into that cart line instead of creating a second `itemKey`.
 
 ### Required report after a change
 

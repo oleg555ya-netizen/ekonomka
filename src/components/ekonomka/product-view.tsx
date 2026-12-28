@@ -114,7 +114,7 @@ export function ProductView({ productId }: { productId: string }) {
         ) : null}
       </section>
       <div className="grid grid-cols-2 gap-2">
-        {isInCart(state, { productId: product.id, unit: product.unit }, true) ? (
+        {isInCart(state, { productId: product.id, unit: product.unit }, true, true) ? (
           <Link to="/list" className={btnPrimary} onClick={() => setCartPane("list")}>{t("home.openCart")}</Link>
         ) : (
           <button

@@ -1,4 +1,4 @@
-import { combineQty, inferUnit, parseNamedAmount } from "./amount";
+import { combineQty, inferUnit, parseNamedAmount, retargetMeasure } from "./amount";
 import { catalogCategory } from "./categories";
 import { CATEGORY_SEEDS, FREE_BANK_LIMIT, FREE_LOYALTY_LIMIT, REGIONS, alignedPlace, chainKey, citiesFor, locateStores, placeFor, regionById, storesFor } from "./catalog";
 import { clamp, fromCents, lineCents, normalizeName, round2, toCents, uid } from "./ids";
@@ -641,11 +641,25 @@ export function addToList(
     storeId: input.storeId,
     unit,
   };
-  const existing = input.asSeparate ? undefined : state.list.find((item) => !item.separate && isInCart({ ...state, list: [item] }, probe));
+  const existing = input.asSeparate ? undefined : state.list.find((item) => !item.separate && isInCart({ ...state, list: [item] }, probe, false, true));
   if (existing && input.skipIfPresent) return state;
   if (existing) {
-    const nextQty = combineQty(quantity, unit ?? existing.unit ?? "pcs", existing.unit ?? unit ?? "pcs");
-    const mergedQty = nextQty == null ? existing.quantity : Math.round((existing.quantity + nextQty) * 1000) / 1000;
+    const incomingUnit = unit ?? existing.unit ?? "pcs";
+    const keptUnit = existing.unit ?? incomingUnit;
+    const retargeted = retargetMeasure(
+      { quantity, unit: incomingUnit, paidUnit: input.paidUnit, regularUnit: input.regularUnit ?? null },
+      keptUnit,
+    );
+    const nextQty = retargeted.quantity;
+    const mergedQty = Math.round((existing.quantity + nextQty) * 1000) / 1000;
+    const mergedPaid = retargeted.converted ? (retargeted.paidUnit ?? input.paidUnit) : money(input.paidUnit);
+    const mergedRegular = input.regularUnit === undefined
+      ? undefined
+      : input.regularUnit == null
+        ? null
+        : retargeted.converted
+          ? retargeted.regularUnit
+          : money(input.regularUnit);
     return touch({
       ...state,
       list: state.list.map((item) =>
@@ -653,11 +667,11 @@ export function addToList(
           ? {
               ...item,
               quantity: Number.isFinite(mergedQty) && mergedQty > 0 ? mergedQty : item.quantity,
-              paidUnit: input.priceUnset ? item.paidUnit : money(input.paidUnit),
+              paidUnit: input.priceUnset ? item.paidUnit : mergedPaid,
               priceUnset: input.priceUnset ? item.priceUnset : false,
-              regularUnit: input.regularUnit === undefined ? item.regularUnit : input.regularUnit == null ? null : money(input.regularUnit),
+              regularUnit: mergedRegular === undefined ? item.regularUnit : mergedRegular,
               targetStoreId: input.storeId ?? item.targetStoreId,
-              unit: item.unit ?? unit,
+              unit: keptUnit,
               categoryId: categoryId ?? item.categoryId,
               categoryLabel: input.categoryLabel ?? item.categoryLabel,
               catalogId: catalogId ?? item.catalogId,
@@ -791,7 +805,27 @@ export function addDealToCart(
 export function updateListItem(state: AppState, id: string, patch: Partial<ListItem>): AppState {
   return touch({
     ...state,
-    list: state.list.map((item) => (item.id === id ? { ...item, ...patch, id: item.id } : item)),
+    list: state.list.map((item) => {
+      if (item.id !== id) return item;
+      const nextUnit = patch.unit ?? item.unit;
+      if (patch.unit && item.unit && patch.unit !== item.unit) {
+        const converted = retargetMeasure(
+          { quantity: item.quantity, unit: item.unit, paidUnit: item.paidUnit, regularUnit: item.regularUnit },
+          patch.unit,
+        );
+        const quantity = patch.quantity != null && patch.quantity !== item.quantity ? patch.quantity : converted.quantity;
+        return {
+          ...item,
+          ...patch,
+          id: item.id,
+          unit: nextUnit,
+          quantity: Number.isFinite(quantity) && quantity > 0 ? quantity : converted.quantity,
+          paidUnit: patch.paidUnit ?? converted.paidUnit ?? item.paidUnit,
+          regularUnit: patch.regularUnit === undefined ? converted.regularUnit : patch.regularUnit,
+        };
+      }
+      return { ...item, ...patch, id: item.id };
+    }),
   });
 }
 

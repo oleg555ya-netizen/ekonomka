@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown } from "lucide-react";
-import { bumpQty, QTY_UNITS } from "@/lib/ekonomka/amount";
+import { bumpQty, QTY_UNITS, retargetMeasure } from "@/lib/ekonomka/amount";
 import { activeLocale, useT } from "@/lib/ekonomka/i18n";
 import type { Unit } from "@/lib/ekonomka/types";
 
@@ -91,7 +91,7 @@ export function UnitPick({
         aria-label={`${t("list.changeUnit")}: ${t(`unit.${safeUnit}`)}`}
         onClick={() => setOpen((value) => !value)}
       >
-        <span>{t(`unit.${safeUnit}`)}</span>
+        <span className="whitespace-nowrap">{t(`unit.${safeUnit}`)}</span>
         <ChevronDown className="size-3.5 shrink-0" aria-hidden />
       </button>
       {open && pos ? createPortal(
@@ -108,7 +108,7 @@ export function UnitPick({
               type="button"
               role="option"
               aria-selected={item === safeUnit}
-              className={`min-h-11 rounded-full border px-2 text-xs font-bold ${item === safeUnit ? "border-primary bg-primary text-paper" : "border-line bg-paper text-ink"}`}
+              className={`min-h-11 whitespace-nowrap rounded-full border px-2 text-xs font-bold ${item === safeUnit ? "border-primary bg-primary text-paper" : "border-line bg-paper text-ink"}`}
               onClick={() => {
                 onChange(item);
                 setOpen(false);
@@ -148,7 +148,13 @@ export function QtyPill({
         −
       </button>
       <span className="min-w-5 shrink-0 px-0.5 text-center text-sm font-bold tabular-nums">{shownQty(safeQty)}</span>
-      <UnitPick unit={safeUnit} onChange={(next) => onChange({ quantity: safeQty, unit: next })} />
+      <UnitPick
+        unit={safeUnit}
+        onChange={(next) => {
+          const converted = retargetMeasure({ quantity: safeQty, unit: safeUnit }, next);
+          onChange({ quantity: converted.quantity, unit: converted.unit });
+        }}
+      />
       <button
         type="button"
         className="grid size-11 shrink-0 place-items-center text-lg font-bold"

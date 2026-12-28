@@ -9,6 +9,35 @@ function roundQty(value: number) {
   return next > 0 ? next : null;
 }
 
+function scalePrice(price: number | null | undefined, fromQty: number, toQty: number) {
+  if (price == null || !Number.isFinite(price)) return price ?? null;
+  if (!(fromQty > 0) || !(toQty > 0)) return price;
+  const next = price * (fromQty / toQty);
+  return Number.isFinite(next) ? next : price;
+}
+
+/** Changes measure and keeps the line total. Compatible units also convert quantity. */
+export function retargetMeasure(
+  input: { quantity: number; unit: Unit; paidUnit?: number | null; regularUnit?: number | null },
+  nextUnit: Unit,
+) {
+  const quantity = Number.isFinite(input.quantity) && input.quantity > 0 ? input.quantity : 1;
+  if (input.unit === nextUnit) {
+    return { quantity, unit: nextUnit, paidUnit: input.paidUnit ?? null, regularUnit: input.regularUnit ?? null, converted: false };
+  }
+  const convertedQty = combineQty(quantity, input.unit, nextUnit);
+  if (convertedQty == null) {
+    return { quantity, unit: nextUnit, paidUnit: input.paidUnit ?? null, regularUnit: input.regularUnit ?? null, converted: false };
+  }
+  return {
+    quantity: convertedQty,
+    unit: nextUnit,
+    paidUnit: scalePrice(input.paidUnit, quantity, convertedQty),
+    regularUnit: scalePrice(input.regularUnit, quantity, convertedQty),
+    converted: true,
+  };
+}
+
 /** Converts a quantity into another unit of the same measure. Different measures stay separate. */
 export function combineQty(quantity: number, from: Unit, into: Unit) {
   const factor = from === into ? 1

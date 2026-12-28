@@ -180,7 +180,7 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
   }, [state.settings.country]);
 
   function addDeal(productId: string, storeId: string | undefined, paidMinor: number, regularMinor: number | null, storeName = "", unit = "") {
-    if (isInCart(state, { productId, storeId, storeName, unit })) {
+    if (isInCart(state, { productId, storeId, storeName, unit }, false, true)) {
       toast(t("deals.inCart"));
       return;
     }
@@ -394,7 +394,7 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
         <span className="break-words">{t("deals.radius", { distance: radiusLabel })}</span>
         <select
           aria-label={t("set.distance")}
-          className="h-11 w-fit max-w-full rounded-full border border-line bg-card px-3 text-sm font-bold"
+          className="h-11 w-fit max-w-full whitespace-nowrap rounded-full border border-line bg-card px-3 text-sm font-bold"
           value={distanceUnit}
           onChange={(event) => update((current) => setDistanceUnit(current, event.target.value as typeof state.settings.distanceUnit))}
         >

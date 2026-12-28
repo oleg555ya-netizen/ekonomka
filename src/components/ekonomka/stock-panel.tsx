@@ -86,7 +86,7 @@ export function StockPanel() {
         {rows.map(({ product, forecast }) => {
           const name = productLabel(product, t);
           const status = stockStatus(product, forecast);
-          const planned = isInCart(state, { productId: product.id, unit: product.unit }, true);
+          const planned = isInCart(state, { productId: product.id, unit: product.unit }, true, true);
           const last = purchasesOf(state, product.id).at(-1);
           const left = forecast?.status === "empty" || product.depletedAt
             ? 0
@@ -109,7 +109,7 @@ export function StockPanel() {
                       <StatusPill status={status === "empty" ? "empty" : forecast?.status ?? "untracked"} />
                     )}
                     {planned ? <span className="inline-flex rounded-full bg-primary-soft px-2.5 py-1 text-sm font-bold text-primary">{t("list.inCart")}</span> : null}
-                    <span className="min-w-0 break-words text-sm leading-snug text-muted">{meta}</span>
+                    <span className="min-w-0 whitespace-nowrap text-sm leading-snug text-muted">{meta}</span>
                   </span>
                 </span>
               </Link>

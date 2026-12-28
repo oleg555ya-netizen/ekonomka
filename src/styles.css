@@ -137,7 +137,8 @@
   }
   .unit-switch {
     display: inline-flex;
-    min-height: 2rem;
+    height: 2.75rem;
+    min-height: 2.75rem;
     max-width: 100%;
     flex-shrink: 0;
     align-items: center;
@@ -146,11 +147,11 @@
     border: 1px solid #8fb8b4;
     border-radius: 9999px;
     background: var(--color-primary-soft);
-    padding: 0.2rem 0.5rem;
+    padding: 0 0.55rem;
     color: var(--color-ink);
     font-size: 0.875rem;
     font-weight: 700;
-    line-height: 1.2;
+    line-height: 1;
     white-space: nowrap;
     box-shadow: 0 0 0 1px rgba(22, 50, 79, 0.04);
   }

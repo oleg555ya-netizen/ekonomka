@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeftRight, CalendarClock, Camera, Keyboard, Landmark, ScanBarcode, ShoppingCart } from "lucide-react";
 import { toast } from "sonner";
-import { inferUnit } from "@/lib/ekonomka/amount";
+import { inferUnit, retargetMeasure } from "@/lib/ekonomka/amount";
 import { CURRENCIES } from "@/lib/ekonomka/catalog";
 import { useCart } from "@/lib/ekonomka/context";
 import { budgetSnapshot, listItemName, productLabel, suggestPrice } from "@/lib/ekonomka/analytics";
@@ -178,8 +178,15 @@ function PlanSheet({ onClose }: { onClose: () => void }) {
           quantity={quantity}
           unit={unit}
           onChange={(next) => {
+            if (next.unit !== unit) {
+              setUnitTouched(true);
+              const paid = price.trim() === "" ? null : parseDecimal(price);
+              const scaled = retargetMeasure({ quantity, unit, paidUnit: paid }, next.unit);
+              if (paid != null && scaled.paidUnit != null && Number.isFinite(scaled.paidUnit)) {
+                setPrice(String(scaled.paidUnit).replace(".", ","));
+              }
+            }
             setQuantity(next.quantity);
-            if (next.unit !== unit) setUnitTouched(true);
             setUnit(next.unit);
           }}
         />
@@ -383,7 +390,18 @@ function PurchaseSheet({ prefill }: { prefill?: PurchasePrefill }) {
               unit={line.unit}
               onChange={(next) => {
                 const measure: Measure = next.unit === "kg" || next.unit === "g" || next.unit === "lb" || next.unit === "oz" ? "mass" : next.unit === "l" || next.unit === "ml" ? "volume" : "count";
-                patch(setLines, line.key, { quantity: String(next.quantity), unit: next.unit, measure });
+                const paid = parseDecimal(line.paid);
+                const regular = line.regular.trim() === "" ? null : parseDecimal(line.regular);
+                const scaled = next.unit === line.unit
+                  ? null
+                  : retargetMeasure({ quantity: Number(line.quantity.replace(",", ".")) || 1, unit: line.unit, paidUnit: paid, regularUnit: regular }, next.unit);
+                patch(setLines, line.key, {
+                  quantity: String(next.quantity),
+                  unit: next.unit,
+                  measure,
+                  ...(scaled?.converted && scaled.paidUnit != null ? { paid: String(scaled.paidUnit).replace(".", ",") } : {}),
+                  ...(scaled?.converted && scaled.regularUnit != null ? { regular: String(scaled.regularUnit).replace(".", ",") } : {}),
+                });
               }}
             />
             <div className="grid grid-cols-2 gap-2">

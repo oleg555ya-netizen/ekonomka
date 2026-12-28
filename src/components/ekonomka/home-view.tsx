@@ -146,7 +146,7 @@ export function HomeView() {
   const mandatory = periodMandatoryMinor(state, snap.start, snap.end, state.settings.currency, true);
   const plannedSpends = plannedSpendWindowMinor(state, snap.start, snap.end, state.settings.currency);
   const hasOwnStock = state.products.some((product) => inPantry(state, product) && isStockProduct(state, product));
-  const inCart = (product: { id: string; unit: string }) => isInCart(state, { productId: product.id, unit: product.unit }, true);
+  const inCart = (product: { id: string; unit: string }) => isInCart(state, { productId: product.id, unit: product.unit }, true, true);
   const low = useMemo(() => runningLowItems(state, now), [state, now]);
   const [poolCards, setPoolCards] = useState(() => readRadarPool(state.settings.country));
   useEffect(() => {
@@ -155,7 +155,7 @@ export function HomeView() {
   const radarScope = radarScopeOf(state);
   const poolOffers = useMemo(() => visibleRadarOffers(state, now, poolCards, radarScope), [state, now, poolCards, radarScope]);
   const openOffers = useMemo(
-    () => poolOffers.filter((offer) => !isInCart(state, { productId: offer.productId, storeId: offer.storeId, storeName: offer.storeName, unit: offer.unit })).sort((a, b) => a.promoCents - b.promoCents),
+    () => poolOffers.filter((offer) => !isInCart(state, { productId: offer.productId, storeId: offer.storeId, storeName: offer.storeName, unit: offer.unit }, false, true)).sort((a, b) => a.promoCents - b.promoCents),
     [poolOffers, state],
   );
   const deals = useMemo(() => openOffers.slice(0, 4), [openOffers]);
@@ -213,7 +213,7 @@ export function HomeView() {
   }
 
   function addDeal(offer: RadarOffer) {
-    if (isInCart(state, { productId: offer.productId, storeId: offer.storeId, storeName: offer.storeName, unit: offer.unit })) {
+    if (isInCart(state, { productId: offer.productId, storeId: offer.storeId, storeName: offer.storeName, unit: offer.unit }, false, true)) {
       toast(t("home.alreadyCart"));
       return;
     }
