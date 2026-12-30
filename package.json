@@ -20,6 +20,7 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "qr": "node scripts/qr.mjs",
+    "autosave": "node scripts/autosave.mjs",
     "verify": "npm run typecheck && npm run check:auth && npm test && npm run build"
   },
   "dependencies": {
