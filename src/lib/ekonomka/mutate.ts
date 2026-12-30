@@ -1652,6 +1652,28 @@ export function postponePlannedSpend(state: AppState, spendId: string, dateKey: 
   return updatePlannedSpend(state, spendId, { dateKey });
 }
 
+export function completePlannedSpendWithoutDebit(state: AppState, spendId: string): AppState {
+  const row = (state.plannedSpends ?? []).find((item) => item.id === spendId);
+  if (!row || row.status === "paid") return state;
+  if (row.amountMinor != null && row.amountMinor > 0) return state;
+  return {
+    ...state,
+    plannedSpends: state.plannedSpends.map((item) =>
+      item.id === spendId
+        ? {
+            ...item,
+            status: "paid",
+            paidAmountMinor: null,
+            paidAt: new Date().toISOString(),
+            autoDebited: false,
+            needsCheck: false,
+            receiptId: null,
+          }
+        : item,
+    ),
+  };
+}
+
 export function markPlannedSpendPaid(state: AppState, spendId: string, amountMinor?: number, receiptId?: string | null): AppState {
   const row = (state.plannedSpends ?? []).find((item) => item.id === spendId);
   if (!row || row.status === "paid") return state;

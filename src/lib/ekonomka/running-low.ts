@@ -61,3 +61,23 @@ export function runningLowItems(state: AppState, now: number) {
     (item) => needsRestock(item.product, item.forecast) && !isLowHidden(item.product, lastPurchaseAt(state, item.product.id)),
   );
 }
+
+/** Remaining stock at or below 20% (consumed at least 80%). */
+export const STOCK_REMAINING_ALERT = 0.2;
+
+export function stockRemainingRatio(item: { product: Pick<Product, "depletedAt">; forecast: Forecast | null }) {
+  if (item.product.depletedAt) return 0;
+  const forecast = item.forecast;
+  if (!forecast || forecast.status === "insufficient" || forecast.status === "untracked") return null;
+  if (!Number.isFinite(forecast.ratio)) return null;
+  return Math.max(0, 1 - forecast.ratio);
+}
+
+/** Aggregated Home budget-task signal. Does not list individual stock cards. */
+export function stockBudgetAlertCount(state: AppState, now: number) {
+  return stockCatalog(state, now).filter((item) => {
+    if (isLowHidden(item.product, lastPurchaseAt(state, item.product.id))) return false;
+    const remaining = stockRemainingRatio(item);
+    return remaining != null && remaining <= STOCK_REMAINING_ALERT;
+  }).length;
+}

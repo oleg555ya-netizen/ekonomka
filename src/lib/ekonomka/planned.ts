@@ -115,6 +115,7 @@ export type TodayRadarSpend = {
 
 export type TodayRadar = {
   cartBlocker: number;
+  stockAlert: number;
   rows: Array<TodayRadarBill | TodayRadarSpend>;
   hidden: number;
   clear: boolean;
@@ -126,7 +127,7 @@ function horizonKey(now: Date, days: number) {
   return dayKey(next);
 }
 
-export function todayRadar(state: AppState, now = Date.now(), limit = TODAY_RADAR_LIMIT): TodayRadar {
+export function todayRadar(state: AppState, now = Date.now(), limit = TODAY_RADAR_LIMIT, stockAlert = 0): TodayRadar {
   const today = dayKey(startOfDay(new Date(now)));
   const until = horizonKey(new Date(now), 7);
   const bills = upcomingOccurrences(state, new Date(now), 7)
@@ -165,11 +166,13 @@ export function todayRadar(state: AppState, now = Date.now(), limit = TODAY_RADA
     return a.title.localeCompare(b.title);
   });
   const cartBlocker = unsetCartCount(state);
+  const stock = Math.max(0, Math.round(stockAlert) || 0);
   return {
     cartBlocker,
+    stockAlert: stock,
     rows: rows.slice(0, Math.max(0, limit)),
     hidden: Math.max(0, rows.length - Math.max(0, limit)),
-    clear: cartBlocker === 0 && rows.length === 0,
+    clear: cartBlocker === 0 && rows.length === 0 && stock === 0,
   };
 }
 

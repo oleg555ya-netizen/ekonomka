@@ -5,13 +5,13 @@ import { AccountChip } from "./account-chip";
 import { toast } from "sonner";
 import { budgetSnapshot, inPantry, isStockProduct, nearby, productLabel, storesOnMap, suggestPrice } from "@/lib/ekonomka/analytics";
 import { isInCart } from "@/lib/ekonomka/cart";
-import { runningLowItems } from "@/lib/ekonomka/running-low";
+import { runningLowItems, stockBudgetAlertCount } from "@/lib/ekonomka/running-low";
 import { stockDisplayUnit, stockFactUnit } from "@/lib/ekonomka/stock-unit";
 import { radarScopeOf, readRadarPool, visibleRadarOffers, type RadarOffer } from "@/lib/ekonomka/deal-cards";
 import { radiusMetersOf } from "@/lib/ekonomka/upgrade";
 import { useCart } from "@/lib/ekonomka/context";
 import { round2, toCents } from "@/lib/ekonomka/ids";
-import { acceptRollover, applyDueAutoDebits, declineRollover, deletePlannedSpend, hideRunningLow, markPlannedSpendPaid, postponePlannedSpend, unmarkPlannedSpendPaid } from "@/lib/ekonomka/mutate";
+import { acceptRollover, applyDueAutoDebits, completePlannedSpendWithoutDebit, declineRollover, deletePlannedSpend, hideRunningLow, markPlannedSpendPaid, postponePlannedSpend, unmarkPlannedSpendPaid } from "@/lib/ekonomka/mutate";
 import { convertMinor, dayKey, formatDate, formatMoney, formatNearbyDistance, formatRadius, fromMinor, parseDayKey, prefersMetricDistance, startOfDay, toMinor } from "@/lib/ekonomka/money";
 import { plannedAmountMinor, plannedSpendWindowMinor, todayRadar } from "@/lib/ekonomka/planned";
 import { formatMinor, periodMandatoryMinor, reminderOccurrences, upcomingOccurrences } from "@/lib/ekonomka/recurring";
@@ -170,23 +170,41 @@ function SpendRadarLine({
       ) : null}
       {!paid ? (
         <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            className="inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-3 text-sm font-bold text-paper"
-            onClick={() => {
-              if (amount == null) {
-                onEdit();
-                return;
-              }
-              update((current) => markPlannedSpendPaid(current, spend.id));
-              toast(t("cal.spendPaid"));
-            }}
-          >
-            {t("bill.markPaid")}
-          </button>
+          {amount == null ? (
+            <button
+              type="button"
+              className="inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-3 text-sm font-bold text-paper"
+              onClick={onEdit}
+            >
+              {t("home.enterAmount")}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-3 text-sm font-bold text-paper"
+              onClick={() => {
+                update((current) => markPlannedSpendPaid(current, spend.id));
+                toast(t("cal.spendPaid"));
+              }}
+            >
+              {t("bill.markPaid")}
+            </button>
+          )}
           <button type="button" className="inline-flex min-h-11 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink" onClick={onScan}>
             {t("home.scanReceipt")}
           </button>
+          {amount == null ? (
+            <button
+              type="button"
+              className="inline-flex min-h-11 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink"
+              onClick={() => {
+                update((current) => completePlannedSpendWithoutDebit(current, spend.id));
+                toast(t("home.doneNoDebit"));
+              }}
+            >
+              {t("home.markDone")}
+            </button>
+          ) : null}
           <button type="button" className="inline-flex min-h-11 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink" onClick={() => setMove((value) => !value)}>
             {t("bill.postponeShort")}
           </button>
@@ -278,7 +296,8 @@ export function HomeView() {
   const offersForStore = (store: { id: string; name: string }) =>
     openOffers.filter((offer) => offer.storeId === store.id || chainKey(offer.storeName) === chainKey(store.name));
   const dealCount = (store: { id: string; name: string }) => offersForStore(store).length;
-  const radar = todayRadar(state, now);
+  const stockAlert = stockBudgetAlertCount(state, now);
+  const radar = todayRadar(state, now, undefined, stockAlert);
   const [radarOpen, setRadarOpen] = useState(false);
   const dueMinor = mandatory.due + plannedSpends.plan;
   const usedMinor = toCents(snap.spent, state.settings.currency) + toCents(snap.cart, state.settings.currency) + dueMinor;
@@ -489,7 +508,7 @@ export function HomeView() {
             className="inline-flex min-h-11 max-w-full items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-center text-sm font-bold text-ink"
             onClick={() => open({ id: "spend", date: dayKey(startOfDay(new Date(now))) })}
           >
-            {t("cal.planSpend")}
+            {t("home.planShort")}
           </button>
         </div>
         {radar.cartBlocker > 0 ? (
@@ -501,7 +520,7 @@ export function HomeView() {
           </div>
         ) : null}
         {radar.clear ? <p className="text-sm text-muted">{t("home.radarClear")}</p> : null}
-        {(radarOpen ? todayRadar(state, now, 99).rows : radar.rows).map((item) =>
+        {(radarOpen ? todayRadar(state, now, 99, stockAlert).rows : radar.rows).map((item) =>
           item.kind === "bill" ? (
             <RecurringLine key={item.id} row={item.row} />
           ) : (
@@ -518,6 +537,16 @@ export function HomeView() {
           <button type="button" className="min-h-11 text-left text-sm font-bold text-primary" onClick={() => setRadarOpen(true)}>
             {t("home.radarMore", { count: radar.hidden })}
           </button>
+        ) : null}
+        {radar.stockAlert > 0 ? (
+          <Link
+            to="/list"
+            className="flex min-h-11 min-w-0 items-center justify-between gap-2 rounded-2xl border border-line bg-paper px-3 py-2"
+            onClick={() => setCartPane("stock")}
+          >
+            <span className="min-w-0 text-sm font-bold break-words">{t(`home.stockAlert.${countForm(radar.stockAlert, getLanguage())}`, { count: radar.stockAlert })}</span>
+            <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
+          </Link>
         ) : null}
       </section>
 
