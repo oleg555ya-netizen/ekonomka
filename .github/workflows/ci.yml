@@ -28,3 +28,10 @@ jobs:
           cat /tmp/ekonomka-dev.log
           exit 1
       - run: npm run verify
+      - name: Preview QR for the URL that answered
+        run: npm run qr
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-qr
+          path: .artifacts/latest-qr.png
+          if-no-files-found: error

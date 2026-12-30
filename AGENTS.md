@@ -403,3 +403,4 @@ Do not claim a screen was checked if it was not opened. Do not leave temp files,
 - Before handing work back, run `npm run verify` (`typecheck`, `check:auth`, `test`, `build`) and require exit code 0.
 - Never commit archives, git bundles, `saves/` snapshots, `.env`, or other local dumps. Keep those outside the repo.
 - After every Ekonomka change, report **затронутые экраны** and **нетронутые экраны**.
+- After every new commit or push, regenerate the preview QR for the URL that is actually answering and check it against `git rev-parse --short HEAD`. Run `npm run qr`. The image stays in gitignored `.artifacts/latest-qr.png` and the URL plus ASCII code are printed. Do not commit the PNG, and do not invent a host, tunnel, or Pages URL. In CI the code points at `http://127.0.0.1:8080/` only after that server has answered.

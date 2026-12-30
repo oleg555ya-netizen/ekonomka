@@ -10,6 +10,9 @@ coverage/
 .env.*
 !.env.example
 
+# Generated preview QR (regenerated locally; never commit)
+.artifacts/
+
 # Local dumps, archives, and backup snapshots
 saves/
 *.tar
