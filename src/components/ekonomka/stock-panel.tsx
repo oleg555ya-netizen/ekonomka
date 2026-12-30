@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { Search, Trash2 } from "lucide-react";
+import { Search, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { productLabel, suggestPrice } from "@/lib/ekonomka/analytics";
 import { isInCart } from "@/lib/ekonomka/cart";
@@ -9,8 +9,9 @@ import { useT } from "@/lib/ekonomka/i18n";
 import { toMinor } from "@/lib/ekonomka/money";
 import { removeStockProduct } from "@/lib/ekonomka/mutate";
 import { purchasesOf } from "@/lib/ekonomka/predict";
-import { categoryForLine } from "@/lib/ekonomka/quick-catalog";
+import { catalogSearchLabels, categoryForLine } from "@/lib/ekonomka/quick-catalog";
 import { runningLowItems, stockCatalog } from "@/lib/ekonomka/running-low";
+import { foldStockText, searchStockRecords } from "@/lib/ekonomka/stock-search";
 import { canUse } from "@/lib/ekonomka/upgrade";
 import type { StockStatus } from "@/lib/ekonomka/types";
 import { shownQty } from "./qty-pill";
@@ -39,27 +40,72 @@ export function StockPanel() {
     setQuery(next.trim());
   }
   const t = useT();
+  const searching = Boolean(foldStockText(query));
   const lowIds = useMemo(() => new Set(runningLowItems(state, now).map((item) => item.product.id)), [state, now]);
-  const catalog = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return stockCatalog(state, now).filter(({ product }) => {
-      if (!needle) return true;
+  const catalog = useMemo(() => stockCatalog(state, now), [state, now]);
+  const matches = useMemo(() => {
+    if (!searching) return catalog;
+    const records = catalog.map((row) => {
+      const { product, forecast } = row;
+      const status = stockStatus(product, forecast);
       const label = productLabel(product, t);
-      return label.toLowerCase().includes(needle) || product.name.toLowerCase().includes(needle);
+      const catKey = `cat.${product.categoryId}`;
+      const catLabel = t(catKey);
+      const last = purchasesOf(state, product.id).at(-1);
+      const left = forecast?.status === "empty" || product.depletedAt
+        ? 0
+        : last && last.qty > 0 && Number.isFinite(forecast?.ratio)
+          ? Math.max(0, last.qty * (1 - Math.min(Math.max(forecast?.ratio ?? 0, 0), 1)))
+          : null;
+      const meta = left != null && (forecast?.status === "empty" || product.depletedAt || left > 0)
+        ? `${shownQty(left)} ${t(`unit.${product.unit}`)}`
+        : "";
+      return {
+        ...row,
+        id: product.id,
+        status,
+        fields: [
+          label,
+          product.name,
+          product.normalizedName,
+          product.brand ?? "",
+          product.catalogId ?? "",
+          ...(product.catalogId ? catalogSearchLabels(product.catalogId) : []),
+          status,
+          t(`status.${status === "empty" ? "empty" : forecast?.status ?? "untracked"}`),
+          status === "running_low" ? t("wallet.running") : "",
+          status === "empty" ? t("wallet.buy") : "",
+          status === "in_stock" ? t("wallet.inStock") : "",
+          status === "untracked" ? t("wallet.off") : "",
+          product.unit,
+          t(`unit.${product.unit}`),
+          meta,
+          product.categoryId,
+          catLabel === catKey ? "" : catLabel,
+        ],
+      };
     });
-  }, [state, now, query, t]);
-  const rows = catalog.filter(({ product, forecast }) => {
-    if (filter === "all") return true;
-    if (filter === "running_low") return lowIds.has(product.id);
-    return stockStatus(product, forecast) === filter;
-  });
+    return searchStockRecords(records, query);
+  }, [catalog, query, searching, state, t]);
+  const rows = searching
+    ? matches
+    : catalog.filter(({ product, forecast }) => {
+        if (filter === "all") return true;
+        if (filter === "running_low") return lowIds.has(product.id);
+        return stockStatus(product, forecast) === filter;
+      });
+  const counted = searching ? matches : catalog;
   const counts = {
-    all: catalog.length,
-    running_low: catalog.filter((item) => lowIds.has(item.product.id)).length,
-    empty: catalog.filter(({ product, forecast }) => stockStatus(product, forecast) === "empty").length,
-    in_stock: catalog.filter(({ product, forecast }) => stockStatus(product, forecast) === "in_stock").length,
-    untracked: catalog.filter(({ product, forecast }) => stockStatus(product, forecast) === "untracked").length,
+    all: counted.length,
+    running_low: counted.filter((item) => lowIds.has(item.product.id)).length,
+    empty: counted.filter(({ product, forecast }) => stockStatus(product, forecast) === "empty").length,
+    in_stock: counted.filter(({ product, forecast }) => stockStatus(product, forecast) === "in_stock").length,
+    untracked: counted.filter(({ product, forecast }) => stockStatus(product, forecast) === "untracked").length,
   };
+  function resetSearch() {
+    setDraft("");
+    setQuery("");
+  }
   function removeProduct(productId: string) {
     const before = state;
     update((current) => removeStockProduct(current, productId));
@@ -99,16 +145,28 @@ export function StockPanel() {
           applySearch();
         }}
       >
-        <input
-          className="h-12 min-w-0 flex-1 rounded-2xl border border-line bg-card px-3 text-base"
-          placeholder={t("wallet.search")}
-          value={draft}
-          onChange={(event) => {
-            const next = event.target.value;
-            setDraft(next);
-            if (!next.trim()) applySearch("");
-          }}
-        />
+        <div className="relative min-w-0 flex-1">
+          <input
+            className="h-12 w-full min-w-0 rounded-2xl border border-line bg-card py-0 pr-11 pl-3 text-base"
+            placeholder={t("wallet.search")}
+            value={draft}
+            onChange={(event) => {
+              const next = event.target.value;
+              setDraft(next);
+              if (!next.trim()) applySearch("");
+            }}
+          />
+          {draft ? (
+            <button
+              type="button"
+              className="absolute top-1/2 right-1 grid size-10 -translate-y-1/2 place-items-center rounded-full text-ink"
+              aria-label={t("wallet.searchClear")}
+              onClick={resetSearch}
+            >
+              <X className="size-4" aria-hidden />
+            </button>
+          ) : null}
+        </div>
         <button
           type="submit"
           className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-primary text-paper"
@@ -117,6 +175,7 @@ export function StockPanel() {
           <Search className="size-5" aria-hidden />
         </button>
       </form>
+      {searching ? <p className="text-sm font-bold text-muted">{t("wallet.searchFound", { count: matches.length })}</p> : null}
       <div className="grid min-w-0 gap-2">
         <div className="grid min-w-0 grid-cols-[auto_minmax(0,1.25fr)_minmax(0,1.1fr)] gap-2">
           {(["all", "running_low", "empty"] as const).map((item) => (
@@ -193,7 +252,22 @@ export function StockPanel() {
           );
         })}
       </ul>
-      {rows.length === 0 ? <p className="text-sm text-muted">{t("wallet.emptyFilter")}</p> : null}
+      {rows.length === 0 ? (
+        searching ? (
+          <div className="grid gap-2">
+            <p className="text-sm text-muted">{t("wallet.searchNone")}</p>
+            <button
+              type="button"
+              className="inline-flex h-11 w-fit items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink"
+              onClick={resetSearch}
+            >
+              {t("wallet.searchReset")}
+            </button>
+          </div>
+        ) : (
+          <p className="text-sm text-muted">{t("wallet.emptyFilter")}</p>
+        )
+      ) : null}
     </section>
   );
 }

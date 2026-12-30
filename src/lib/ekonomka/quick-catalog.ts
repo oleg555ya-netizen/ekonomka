@@ -276,6 +276,11 @@ export function catalogCanonicalName(id: string) {
   return NAMES.get(id)?.en ?? id;
 }
 
+export function catalogSearchLabels(id: string) {
+  const labels = NAMES.get(id);
+  return labels ? Object.values(labels) : [];
+}
+
 export function matchQuickName(name: string) {
   const key = normalizeName(name);
   if (!key) return undefined;
