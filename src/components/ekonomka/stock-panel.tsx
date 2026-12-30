@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { Trash2 } from "lucide-react";
+import { Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { productLabel, suggestPrice } from "@/lib/ekonomka/analytics";
 import { isInCart } from "@/lib/ekonomka/cart";
@@ -14,7 +14,8 @@ import { runningLowItems, stockCatalog } from "@/lib/ekonomka/running-low";
 import { canUse } from "@/lib/ekonomka/upgrade";
 import type { StockStatus } from "@/lib/ekonomka/types";
 import { shownQty } from "./qty-pill";
-import { StatusPill, StoreMark, buzz } from "./ui";
+import { ProductMark } from "./product-mark";
+import { StatusPill, buzz } from "./ui";
 import { useAddToCart } from "./use-add-to-cart";
 
 const ADD_BUTTON =
@@ -32,7 +33,11 @@ export function StockPanel() {
   const addPlanned = useAddToCart();
   const now = useMemo(() => Date.now(), [state]);
   const [filter, setFilter] = useState<"all" | StockStatus>("all");
+  const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
+  function applySearch(next = draft) {
+    setQuery(next.trim());
+  }
   const t = useT();
   const lowIds = useMemo(() => new Set(runningLowItems(state, now).map((item) => item.product.id)), [state, now]);
   const catalog = useMemo(() => {
@@ -87,7 +92,31 @@ export function StockPanel() {
   }
   return (
     <section className="grid min-w-0 gap-3">
-      <input className="h-12 rounded-2xl border border-line bg-card px-3 text-base" placeholder={t("wallet.search")} value={query} onChange={(event) => setQuery(event.target.value)} />
+      <form
+        className="flex min-w-0 items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          applySearch();
+        }}
+      >
+        <input
+          className="h-12 min-w-0 flex-1 rounded-2xl border border-line bg-card px-3 text-base"
+          placeholder={t("wallet.search")}
+          value={draft}
+          onChange={(event) => {
+            const next = event.target.value;
+            setDraft(next);
+            if (!next.trim()) applySearch("");
+          }}
+        />
+        <button
+          type="submit"
+          className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-primary text-paper"
+          aria-label={t("wallet.search")}
+        >
+          <Search className="size-5" aria-hidden />
+        </button>
+      </form>
       <div className="grid min-w-0 gap-2">
         <div className="grid min-w-0 grid-cols-[auto_minmax(0,1.25fr)_minmax(0,1.1fr)] gap-2">
           {(["all", "running_low", "empty"] as const).map((item) => (
@@ -133,7 +162,7 @@ export function StockPanel() {
           return (
             <li key={product.id} className="flex h-full min-h-20 min-w-0 flex-col gap-2 rounded-card bg-card p-3 shadow-card">
               <Link to="/pantry/$productId" params={{ productId: product.id }} className="flex min-w-0 items-start gap-3">
-                <StoreMark name={name} tone="mist" product />
+                <ProductMark product={product} name={name} />
                 <span className="grid min-w-0 flex-1 gap-1">
                   <span className="block min-w-0 break-words font-bold leading-snug">{name}</span>
                   <span className="flex min-w-0 flex-wrap items-center gap-2">
