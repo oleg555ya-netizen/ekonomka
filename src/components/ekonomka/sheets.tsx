@@ -17,6 +17,7 @@ import {
   addToCart,
   checkout,
   updateListItem,
+  closePlannedSpendWithReceipt,
   commitPurchase,
   convertCurrency,
   matchPlannedItem,
@@ -38,6 +39,7 @@ import { SheetFrame, btnPrimary, btnSecondary, buzz, fieldClass, sheetPanel, ton
 import { SubscriptionPanel } from "./subscription-panel";
 import { isPlannedReturn, matchQuickName } from "@/lib/ekonomka/quick-catalog";
 import { asStockUnit, measureOfUnit } from "@/lib/ekonomka/stock-unit";
+import { matchPlannedSpendForReceipt } from "@/lib/ekonomka/planned";
 import { detectCode, detectCodeFile, parseReceiptQr, type ScanHit } from "@/lib/ekonomka/coupon-scan";
 import { canUse, recordScan } from "@/lib/ekonomka/upgrade";
 import { LedgerSheet } from "./ledger-sheet";
@@ -93,7 +95,7 @@ export function Sheets() {
   if (sheet.id === "money") return <LedgerSheet />;
   if (sheet.id === "bill") return <RecurringSheet date={sheet.date} />;
   if (sheet.id === "day") return <DaySheet date={sheet.date} />;
-  if (sheet.id === "spend") return <SpendPlanSheet date={sheet.date} />;
+  if (sheet.id === "spend") return <SpendPlanSheet date={sheet.date} spendId={sheet.spendId} />;
   return <ProSheet />;
 }
 
@@ -224,6 +226,7 @@ function PurchaseSheet({ prefill }: { prefill?: PurchasePrefill }) {
   const [currency, setCurrency] = useState<CurrencyCode>(state.settings.currency);
   const [rate, setRate] = useState("1");
   const [tax, setTax] = useState("0");
+  const [matchAsk, setMatchAsk] = useState<{ spendId: string; title: string } | null>(null);
   const [lines, setLines] = useState<Line[]>(() => {
     if (prefill?.lines?.length) {
       return prefill.lines.map((line) => makeLine({ name: line.name, quantity: line.quantity || "1", paid: line.paid, barcode: line.barcode }));
@@ -321,7 +324,82 @@ function PurchaseSheet({ prefill }: { prefill?: PurchasePrefill }) {
     });
     buzz();
     toast(t("sheet.savedPurchase"));
+    const draft = {
+      id: "draft",
+      storeId,
+      bankCardId: cardId || null,
+      purchasedAt: new Date(`${when}T12:00:00`).toISOString(),
+      currency,
+      baseCurrency: state.settings.currency,
+      exchangeRateToBase: fx,
+      taxAmount: parseDecimal(tax) ?? 0,
+      items: parsed.map((line, index) => ({
+        id: `draft-${index}`,
+        productId: line.productId ?? "",
+        quantity: line.quantity,
+        unitVolume: line.unitVolume,
+        regularUnit: line.regularUnit,
+        paidUnit: line.paidUnit,
+        saved: 0,
+        promo: line.promo,
+      })),
+    };
+    const match = matchPlannedSpendForReceipt(
+      {
+        ...state,
+        products: [
+          ...state.products,
+          ...parsed.filter((line) => line.name).map((line, index) => ({
+            id: line.productId || `draft-name-${index}`,
+            name: line.name,
+            normalizedName: normalizeName(line.name),
+            categoryId: line.categoryId || "pantry",
+            unit: line.unit,
+            measure: line.measure,
+            unitVolume: line.unitVolume,
+            tracked: false,
+            cycleBias: 0,
+            depletedAt: null,
+          })),
+        ],
+      },
+      {
+        ...draft,
+        items: draft.items.map((item, index) => ({
+          ...item,
+          productId: parsed[index]?.productId || `draft-name-${index}`,
+        })),
+      },
+    );
+    if (match) {
+      setMatchAsk({ spendId: match.id, title: match.title });
+      return;
+    }
     close();
+  }
+
+  if (matchAsk) {
+    return (
+      <SheetFrame title={t("sheet.newPurchase")} onClose={close}>
+        <div className="grid gap-3">
+          <p className="text-sm font-bold break-words">{t("home.receiptMatch", { name: matchAsk.title })}</p>
+          <button
+            type="button"
+            className={btnPrimary}
+            onClick={() => {
+              update((current) => {
+                const receipt = current.receipts.at(-1);
+                return receipt ? closePlannedSpendWithReceipt(current, matchAsk.spendId, receipt.id) : current;
+              });
+              close();
+            }}
+          >
+            {t("home.closeWithReceipt")}
+          </button>
+          <button type="button" className={btnSecondary} onClick={close}>{t("home.keepPlan")}</button>
+        </div>
+      </SheetFrame>
+    );
   }
 
   return (

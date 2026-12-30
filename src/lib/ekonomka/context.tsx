@@ -5,7 +5,7 @@ import { buildFirstLaunch, buildSeed } from "./seed";
 import { adoptLanguage } from "./i18n";
 import { settlePeriods } from "./analytics";
 import { applyStoredTestTier, radiusMetersOf, upgradeState } from "./upgrade";
-import { chooseCountry, convertCurrency } from "./mutate";
+import { applyDueAutoDebits, chooseCountry, convertCurrency } from "./mutate";
 import { householdPlanRows, mergeHouseholdPlan, planSignature, pullHouseholdPlan, pushHouseholdPlan } from "./household-plan";
 import type { AppState, ListItem } from "./types";
 
@@ -125,7 +125,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     booted.current = true;
     try {
       const guest = readGuest();
-      const initial = applyStoredTestTier(settlePeriods(upgradeState(guest ?? buildFirstLaunch())));
+      const initial = applyDueAutoDebits(applyStoredTestTier(settlePeriods(upgradeState(guest ?? buildFirstLaunch()))));
       if (!guest) writeGuest(initial);
       setState(initial);
     } catch (error) {
@@ -156,7 +156,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         const remote = await loadState();
         if (cancel) return;
         if (remote) {
-          const next = applyStoredTestTier(settlePeriods(upgradeState(remote)));
+          const next = applyDueAutoDebits(applyStoredTestTier(settlePeriods(upgradeState(remote))));
           const merged = carryGuestSettings(next);
           skipServer.current = merged === next;
           setState(merged);

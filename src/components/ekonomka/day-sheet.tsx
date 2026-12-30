@@ -56,7 +56,8 @@ export function DaySheet({ date }: { date: string }) {
           <ul className="grid gap-2">
             {spends.map((row) => {
               const paid = row.status === "paid";
-              const minor = convertMinor(paid ? (row.paidAmountMinor ?? row.amountMinor) : row.amountMinor, row.currency, state.settings.currency);
+              const rawMinor = paid ? (row.paidAmountMinor ?? row.amountMinor) : row.amountMinor;
+              const minor = rawMinor == null ? null : convertMinor(rawMinor, row.currency, state.settings.currency);
               return (
                 <li key={row.id} className="grid gap-2 rounded-2xl border border-line bg-card px-3 py-2 text-sm">
                   <div className="flex items-center justify-between gap-3">
@@ -64,7 +65,7 @@ export function DaySheet({ date }: { date: string }) {
                       <span className="block font-bold break-words">{row.title}</span>
                       <span className="text-muted">{paid ? t("bill.paid") : t("cal.plannedSpend")}</span>
                     </span>
-                    <span className="shrink-0 font-bold tabular-nums">{formatMoney(fromMinor(minor, state.settings.currency), state.settings.currency)}</span>
+                    <span className="shrink-0 font-bold tabular-nums">{minor == null ? t("home.amountUnset") : formatMoney(fromMinor(minor, state.settings.currency), state.settings.currency)}</span>
                   </div>
                   {paid ? (
                     <button
@@ -82,6 +83,10 @@ export function DaySheet({ date }: { date: string }) {
                       type="button"
                       className="inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-3 text-sm font-bold text-paper"
                       onClick={() => {
+                        if (row.amountMinor == null) {
+                          open({ id: "spend", date, spendId: row.id });
+                          return;
+                        }
                         update((current) => markPlannedSpendPaid(current, row.id));
                         toast(t("cal.spendPaid"));
                       }}

@@ -348,13 +348,19 @@ export type PlannedSpendStatus = "planned" | "paid";
 export type PlannedSpend = {
   id: string;
   title: string;
-  amountMinor: number;
+  /** Null means the amount is still unknown and must not enter the budget as 0. */
+  amountMinor: number | null;
   currency: CurrencyCode;
   dateKey: string;
   status: PlannedSpendStatus;
   paidAmountMinor: number | null;
   paidAt: string | null;
   createdAt: string;
+  categoryId?: string;
+  autoDebit?: boolean;
+  autoDebited?: boolean;
+  needsCheck?: boolean;
+  receiptId?: string | null;
 };
 
 export type RecurringPayment = {

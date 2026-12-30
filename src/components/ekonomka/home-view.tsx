@@ -11,12 +11,12 @@ import { radarScopeOf, readRadarPool, visibleRadarOffers, type RadarOffer } from
 import { radiusMetersOf } from "@/lib/ekonomka/upgrade";
 import { useCart } from "@/lib/ekonomka/context";
 import { round2, toCents } from "@/lib/ekonomka/ids";
-import { acceptRollover, declineRollover, hideRunningLow } from "@/lib/ekonomka/mutate";
-import { convertMinor, dayKey, formatDate, formatMoney, formatNearbyDistance, formatRadius, fromMinor, prefersMetricDistance, startOfDay, toMinor } from "@/lib/ekonomka/money";
-import { plannedSpendWindowMinor } from "@/lib/ekonomka/planned";
+import { acceptRollover, applyDueAutoDebits, declineRollover, deletePlannedSpend, hideRunningLow, markPlannedSpendPaid, postponePlannedSpend, unmarkPlannedSpendPaid } from "@/lib/ekonomka/mutate";
+import { convertMinor, dayKey, formatDate, formatMoney, formatNearbyDistance, formatRadius, fromMinor, parseDayKey, prefersMetricDistance, startOfDay, toMinor } from "@/lib/ekonomka/money";
+import { plannedAmountMinor, plannedSpendWindowMinor, todayRadar } from "@/lib/ekonomka/planned";
 import { formatMinor, periodMandatoryMinor, reminderOccurrences, upcomingOccurrences } from "@/lib/ekonomka/recurring";
 import { forecastFor, purchasesOf } from "@/lib/ekonomka/predict";
-import { dealsCountText, getLanguage, useT } from "@/lib/ekonomka/i18n";
+import { countForm, dealsCountText, getLanguage, useT } from "@/lib/ekonomka/i18n";
 import { canUse } from "@/lib/ekonomka/upgrade";
 import { categoryForLine } from "@/lib/ekonomka/quick-catalog";
 import { areaKey, chainKey, nearestByChain } from "@/lib/ekonomka/catalog";
@@ -125,6 +125,102 @@ function StockLine({
   );
 }
 
+function SpendRadarLine({
+  spend,
+  overdue,
+  onEdit,
+  onScan,
+}: {
+  spend: { id: string; title: string; amountMinor: number | null; currency: Parameters<typeof formatMoney>[1]; dateKey: string; status: string; autoDebited?: boolean; needsCheck?: boolean };
+  overdue: boolean;
+  onEdit: () => void;
+  onScan: () => void;
+}) {
+  const { state, update } = useCart();
+  const t = useT();
+  const [move, setMove] = useState(false);
+  const [nextDate, setNextDate] = useState(spend.dateKey);
+  const amount = plannedAmountMinor(spend as Parameters<typeof plannedAmountMinor>[0]);
+  const paid = spend.status === "paid";
+  const day = parseDayKey(spend.dateKey);
+  return (
+    <div className="grid min-w-0 gap-2 rounded-2xl border border-line bg-paper px-3 py-2">
+      <button type="button" className="flex min-w-0 items-baseline justify-between gap-3 text-left" onClick={onEdit}>
+        <span className="min-w-0">
+          <span className="block font-bold break-words">{spend.title}</span>
+          <span className={`block text-sm ${overdue ? "font-bold text-alert" : "text-muted"}`}>
+            {spend.needsCheck ? t("home.needsCheck") : paid ? t("bill.paid") : overdue ? t("home.overdueSpend") : day ? formatDate(day, state.settings.region) : spend.dateKey}
+          </span>
+        </span>
+        <span className="shrink-0 text-sm font-bold tabular-nums">
+          {amount == null ? t("home.amountUnset") : formatMoney(fromMinor(convertMinor(amount, spend.currency, state.settings.currency), state.settings.currency), state.settings.currency)}
+        </span>
+      </button>
+      {paid && spend.autoDebited ? (
+        <button
+          type="button"
+          className="inline-flex min-h-11 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink"
+          onClick={() => {
+            update((current) => unmarkPlannedSpendPaid(current, spend.id));
+            toast(t("home.autoDebitUndone"));
+          }}
+        >
+          {t("home.undoAutoDebit")}
+        </button>
+      ) : null}
+      {!paid ? (
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            className="inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-3 text-sm font-bold text-paper"
+            onClick={() => {
+              if (amount == null) {
+                onEdit();
+                return;
+              }
+              update((current) => markPlannedSpendPaid(current, spend.id));
+              toast(t("cal.spendPaid"));
+            }}
+          >
+            {t("bill.markPaid")}
+          </button>
+          <button type="button" className="inline-flex min-h-11 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink" onClick={onScan}>
+            {t("home.scanReceipt")}
+          </button>
+          <button type="button" className="inline-flex min-h-11 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink" onClick={() => setMove((value) => !value)}>
+            {t("bill.postponeShort")}
+          </button>
+          <button
+            type="button"
+            className="inline-flex min-h-11 items-center justify-center rounded-full border border-line bg-card px-3 text-sm font-bold text-ink"
+            onClick={() => {
+              update((current) => deletePlannedSpend(current, spend.id));
+              toast(t("home.spendDeleted"));
+            }}
+          >
+            {t("common.remove")}
+          </button>
+        </div>
+      ) : null}
+      {move && !paid ? (
+        <div className="grid gap-2">
+          <input className="h-11 rounded-full border border-line bg-card px-3 font-bold" type="date" value={nextDate} onChange={(event) => setNextDate(event.target.value)} />
+          <button
+            type="button"
+            className="inline-flex min-h-11 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink"
+            onClick={() => {
+              update((current) => postponePlannedSpend(current, spend.id, nextDate));
+              setMove(false);
+            }}
+          >
+            {t("bill.postponeShort")}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function periodLabel(span: 1 | 3 | 6 | 12 | "custom", daysTotal: number) {
   if (span === "custom") return "cal.span.custom";
   const bounds = { 1: [28, 31], 3: [89, 92], 6: [181, 184], 12: [365, 366] } as const;
@@ -182,12 +278,13 @@ export function HomeView() {
   const offersForStore = (store: { id: string; name: string }) =>
     openOffers.filter((offer) => offer.storeId === store.id || chainKey(offer.storeName) === chainKey(store.name));
   const dealCount = (store: { id: string; name: string }) => offersForStore(store).length;
-  const unsetCart = state.list.filter((item) => item.priceUnset && !item.leaveOut && !item.held).length;
-  const todayKey = dayKey(startOfDay(new Date(now)));
-  const overdueBills = upcoming.filter((row) => !row.paid && row.dueKey < todayKey);
-  const soonBills = upcoming.filter((row) => !row.paid && row.dueKey >= todayKey);
-  const variableBills = upcoming.filter((row) => !row.paid && row.payment.isVariableAmount);
-  const usedMinor = toCents(snap.spent, state.settings.currency) + toCents(snap.cart, state.settings.currency) + mandatory.due + plannedSpends.plan;
+  const radar = todayRadar(state, now);
+  const [radarOpen, setRadarOpen] = useState(false);
+  const dueMinor = mandatory.due + plannedSpends.plan;
+  const usedMinor = toCents(snap.spent, state.settings.currency) + toCents(snap.cart, state.settings.currency) + dueMinor;
+  useEffect(() => {
+    update((current) => applyDueAutoDebits(current, Date.now()));
+  }, []);
   const budgetPressure = snap.available < 0 || (toCents(snap.total, state.settings.currency) > 0 && usedMinor * 100 >= toCents(snap.total, state.settings.currency) * 85);
 
   function addProduct(productId: string) {
@@ -340,14 +437,8 @@ export function HomeView() {
           </li>
           <li className="flex items-baseline justify-between gap-3">
             <span className="text-muted">{t("home.freeBills")}</span>
-            <span className="font-bold tabular-nums">{formatMoney(formatMinor(mandatory.due, state.settings.currency), state.settings.currency)}</span>
+            <span className="font-bold tabular-nums">{formatMoney(formatMinor(dueMinor, state.settings.currency), state.settings.currency)}</span>
           </li>
-          {plannedSpends.plan > 0 ? (
-            <li className="flex items-baseline justify-between gap-3">
-              <span className="text-muted">{t("home.freePlanned")}</span>
-              <span className="font-bold tabular-nums">{formatMoney(formatMinor(plannedSpends.plan, state.settings.currency), state.settings.currency)}</span>
-            </li>
-          ) : null}
           {snap.back > 0 ? (
             <li className="flex items-baseline justify-between gap-3">
               <span className="text-muted">{t("home.returnMoney")}</span>
@@ -359,7 +450,7 @@ export function HomeView() {
             <span className={`font-bold tabular-nums ${snap.available < 0 ? "text-alert" : "text-primary"}`}>{formatMoney(snap.available, state.settings.currency)}</span>
           </li>
         </ul>
-        {mandatory.due > 0 || plannedSpends.plan > 0 ? <p className="mt-2 text-sm text-muted">{t("home.forecastMark")}</p> : null}
+        {dueMinor > 0 ? <p className="mt-2 text-sm text-muted">{t("home.forecastMark")}</p> : null}
         {budgetPressure ? (
           <p className={`mt-2 text-sm font-bold ${snap.available < 0 ? "text-alert" : "text-ink"}`}>
             {snap.available < 0 ? t("home.budgetOver") : t("home.budgetTight")}
@@ -390,32 +481,45 @@ export function HomeView() {
         </section>
       ) : null}
 
-      {overdueBills.length || soonBills.length || variableBills.length || unsetCart > 0 ? (
-        <section className="grid gap-2 rounded-card bg-card p-4 shadow-card">
+      <section className="grid min-w-0 gap-2 rounded-card bg-card p-4 shadow-card">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <h2 className="font-display text-2xl">{t("home.hintsTitle")}</h2>
-          {overdueBills.length ? (
-            <div className="grid gap-2">
-              <p className="text-sm font-bold text-alert">{t("home.hintOverdue", { count: overdueBills.length })}</p>
-              {overdueBills.slice(0, 3).map((row) => <RecurringLine key={`late-${row.payment.id}-${row.periodKey}`} row={row} />)}
-            </div>
-          ) : null}
-          {soonBills.length ? (
-            <div className="grid gap-2">
-              <p className="text-sm font-bold">{t("home.hintSoon", { count: soonBills.length })}</p>
-              {soonBills.slice(0, 3).map((row) => <RecurringLine key={`soon-${row.payment.id}-${row.periodKey}`} row={row} />)}
-            </div>
-          ) : null}
-          {variableBills.length ? <p className="text-sm font-bold text-muted">{t("home.hintVariable", { count: variableBills.length })}</p> : null}
-          {unsetCart > 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm font-bold">{t("home.hintNoPrice", { count: unsetCart })}</p>
-              <Link to="/list" className="inline-flex min-h-11 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink" onClick={() => setCartPane("list")}>
-                {t("home.openCart")}
-              </Link>
-            </div>
-          ) : null}
-        </section>
-      ) : null}
+          <button
+            type="button"
+            className="inline-flex min-h-11 max-w-full items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-center text-sm font-bold text-ink"
+            onClick={() => open({ id: "spend", date: dayKey(startOfDay(new Date(now))) })}
+          >
+            {t("cal.planSpend")}
+          </button>
+        </div>
+        {radar.cartBlocker > 0 ? (
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+            <p className="min-w-0 text-sm font-bold break-words">{t(`home.hintNoPrice.${countForm(radar.cartBlocker, getLanguage())}`, { count: radar.cartBlocker })}</p>
+            <Link to="/list" className="inline-flex min-h-11 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink" onClick={() => setCartPane("list")}>
+              {t("home.openCart")}
+            </Link>
+          </div>
+        ) : null}
+        {radar.clear ? <p className="text-sm text-muted">{t("home.radarClear")}</p> : null}
+        {(radarOpen ? todayRadar(state, now, 99).rows : radar.rows).map((item) =>
+          item.kind === "bill" ? (
+            <RecurringLine key={item.id} row={item.row} />
+          ) : (
+            <SpendRadarLine
+              key={item.id}
+              spend={item.spend}
+              overdue={item.overdue}
+              onEdit={() => open({ id: "spend", date: item.spend.dateKey, spendId: item.spend.id })}
+              onScan={() => open({ id: "purchase" })}
+            />
+          ),
+        )}
+        {radar.hidden > 0 && !radarOpen ? (
+          <button type="button" className="min-h-11 text-left text-sm font-bold text-primary" onClick={() => setRadarOpen(true)}>
+            {t("home.radarMore", { count: radar.hidden })}
+          </button>
+        ) : null}
+      </section>
 
       {upcoming.length > 0 ? (
         <section className="grid gap-2 rounded-card bg-card p-4 shadow-card">
