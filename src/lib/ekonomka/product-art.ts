@@ -1,11 +1,11 @@
 export const PRODUCT_ART_KEYS = [
-  "eggs", "cereal", "apples", "banana", "milk", "yogurt", "cheese", "butter", "bread", "croissant",
+  "eggs", "cereal", "apples", "banana", "melon", "milk", "yogurt", "cheese", "butter", "bread", "croissant",
   "potato", "carrot", "onion", "tomato", "cucumber", "cabbage", "pepper", "garlic", "beet", "lettuce",
   "orange", "lemon", "grape", "pear", "strawberry", "avocado", "mushroom",
   "chicken", "beef", "sausage", "fish", "shrimp",
   "rice", "pasta", "flour", "sugar", "oil", "oats", "beans", "honey", "tea", "coffee", "water", "juice",
   "chocolate", "cookie", "chips", "nuts", "icecream", "pizza", "fries",
-  "detergent", "soap", "paper", "toothpaste", "petfood",
+  "detergent", "dishsoap", "soap", "paper", "toothpaste", "petfood",
   "produce", "dairy", "meat", "bakery", "pantry", "canned", "snacks", "frozen", "drinks", "diet",
   "home", "care", "pharmacy", "family", "pets", "clothing", "housewares", "electronics", "groceries",
 ] as const;
@@ -44,7 +44,7 @@ const ITEM_ART: Record<string, ProductArtKey> = {
   sncracker: "cookie", popcorn: "snacks", granola: "cereal", driedfruit: "snacks", halva: "chocolate",
   wafer: "cookie", pretzel: "bakery", gum: "snacks", seeds: "nuts", marshmallow: "snacks",
   biscuit: "cookie", bar: "chocolate", peanut: "nuts", energybar: "chocolate",
-  detergent: "detergent", dishsoap: "soap", sponge: "home", bags: "paper", papertowel: "paper",
+  detergent: "detergent", dishsoap: "dishsoap", sponge: "home", bags: "paper", papertowel: "paper",
   toiletpaper: "paper", foil: "paper", film: "paper", laundrysoap: "soap", bleach: "detergent",
   glasscleaner: "detergent", floorcleaner: "detergent", tabs: "detergent", battery: "electronics",
   bulb: "electronics", matches: "home", napkins: "paper", freshener: "home", gloves: "home",
@@ -69,31 +69,62 @@ const SEED_ART: Record<string, ProductArtKey> = {
 
 const NAME_ART: Record<string, ProductArtKey> = {
   eggs: "eggs", egg: "eggs", яйца: "eggs", яйця: "eggs",
-  cereal: "cereal", хлопья: "cereal", пластівці: "cereal", "oat cereal": "cereal",
+  cereal: "cereal", хлопья: "cereal", пластівці: "cereal", "oat cereal": "cereal", "овсяные хлопья": "cereal",
   apples: "apples", apple: "apples", яблоки: "apples", яблоко: "apples", яблука: "apples", яблуко: "apples",
   banana: "banana", bananas: "banana", банан: "banana", бананы: "banana", банани: "banana",
+  melon: "melon", дыня: "melon", диня: "melon", арбуз: "melon", кавун: "melon", watermelon: "melon",
   milk: "milk", молоко: "milk", "whole milk": "milk",
   bread: "bread", хлеб: "bread", хліб: "bread",
   yogurt: "yogurt", йогурт: "yogurt",
-  coffee: "coffee", кофе: "coffee", кава: "coffee",
+  coffee: "coffee", кофе: "coffee", кава: "coffee", "молотый кофе": "coffee",
   chicken: "chicken", курица: "chicken", курка: "chicken",
   pasta: "pasta", макароны: "pasta", макарони: "pasta", spaghetti: "pasta",
   detergent: "detergent", "laundry detergent": "detergent", "стиральный порошок": "detergent",
-  soap: "soap", мыло: "soap", "dish soap": "soap",
+  dishsoap: "dishsoap", "dish soap": "dishsoap", "средство для посуды": "dishsoap", "засіб для посуду": "dishsoap",
+  soap: "soap", мыло: "soap",
   "paper towels": "paper", "бумажные полотенца": "paper",
   "dog food": "petfood", "корм для собак": "petfood",
   "olive oil": "oil",
 };
+
+const NAME_HINTS: Array<[string, ProductArtKey]> = [
+  ["средство для посуды", "dishsoap"],
+  ["засіб для посуду", "dishsoap"],
+  ["dish soap", "dishsoap"],
+  ["для посуд", "dishsoap"],
+  ["овсяные хлопья", "cereal"],
+  ["молотый кофе", "coffee"],
+  ["дыня", "melon"],
+  ["melon", "melon"],
+  ["арбуз", "melon"],
+  ["кавун", "melon"],
+  ["яйц", "eggs"],
+  ["хлоп", "cereal"],
+  ["банан", "banana"],
+  ["кофе", "coffee"],
+  ["кава", "coffee"],
+];
 
 const CATEGORY_ART: Record<string, ProductArtKey> = {
   produce: "produce", dairy: "dairy", meat: "meat", fish: "fish", bakery: "bakery", pantry: "pantry",
   canned: "canned", snacks: "snacks", frozen: "frozen", drinks: "drinks", diet: "diet", home: "home",
   paper: "paper", electronics: "electronics", housewares: "housewares", care: "care", pharmacy: "pharmacy",
   family: "family", pet: "pets", pets: "pets", clothing: "clothing", groceries: "groceries",
+  chemistry: "home", drinks_alcohol: "drinks", services: "housewares", service: "housewares",
 };
 
 function fold(value: string) {
   return value.trim().toLowerCase().replace(/ё/g, "е");
+}
+
+function namedArt(value: string): ProductArtKey | undefined {
+  const key = fold(value);
+  if (!key) return undefined;
+  if (NAME_ART[key]) return NAME_ART[key];
+  for (const [hint, art] of NAME_HINTS) {
+    if (key.includes(hint.trim())) return art;
+  }
+  return undefined;
 }
 
 /** Picture key for a stock card. Unknown goods fall back to a category drawing, never letters. */
@@ -101,7 +132,7 @@ export function productArtKey(product: { id: string; name: string; catalogId?: s
   if (product.catalogId && ITEM_ART[product.catalogId]) return ITEM_ART[product.catalogId]!;
   if (SEED_ART[product.id]) return SEED_ART[product.id]!;
   if (ITEM_ART[product.id]) return ITEM_ART[product.id]!;
-  const named = NAME_ART[fold(label)] ?? NAME_ART[fold(product.name)];
+  const named = namedArt(label) ?? namedArt(product.name);
   if (named) return named;
   return CATEGORY_ART[product.categoryId] ?? "groceries";
 }
