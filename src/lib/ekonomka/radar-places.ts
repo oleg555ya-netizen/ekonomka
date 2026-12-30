@@ -1,4 +1,4 @@
-import { chainKey } from "./catalog";
+import { alignedPlace, chainKey, citiesFor } from "./catalog";
 import { haversineKm } from "./money";
 import type { StoreCategory, Tone } from "./types";
 
@@ -86,6 +86,22 @@ out center 80;`;
   } catch {
     return [];
   }
+}
+
+/** Map center from a GPS/city fix, or from the saved city or postal code. */
+export function radarMapPoint(country: string, city: string, postal: string, lat?: number, lng?: number) {
+  if (lat != null && lng != null && Number.isFinite(lat) && Number.isFinite(lng)) return { lat, lng };
+  const named = city.trim();
+  if (named) {
+    const aligned = alignedPlace(country, named, null);
+    if (Number.isFinite(aligned.lat) && Number.isFinite(aligned.lng)) return { lat: aligned.lat, lng: aligned.lng };
+  }
+  const code = postal.trim();
+  const byPostal = code ? citiesFor(country).find((place) => place.postal === code) : null;
+  if (byPostal && Number.isFinite(byPostal.lat) && Number.isFinite(byPostal.lng)) return { lat: byPostal.lat, lng: byPostal.lng };
+  const fallback = alignedPlace(country, named, null);
+  if (Number.isFinite(fallback.lat) && Number.isFinite(fallback.lng)) return { lat: fallback.lat, lng: fallback.lng };
+  return null;
 }
 
 export function mergeRadarPlaces(catalog: RadarPlace[], mapped: RadarPlace[]) {
