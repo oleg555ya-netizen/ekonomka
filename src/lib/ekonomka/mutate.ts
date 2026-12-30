@@ -35,7 +35,7 @@ import { HIDEABLE_SPEND } from "./types";
 import { isPro, PRIVACY_VERSION, radiusMetersOf } from "./upgrade";
 import { lineSaved } from "./analytics";
 import { catalogCanonicalName, categoryForLine, categoryForNamedLine, isPlaceholderName, matchQuickName, quickByProductId, quickItem } from "./quick-catalog";
-import { isInCart, type CartRef } from "./cart";
+import { cartItemsMatching, isInCart, type CartRef } from "./cart";
 import { asStockUnit, measureOfUnit } from "./stock-unit";
 
 export function convertCurrency(state: AppState, next: CurrencyCode, chosen = false): AppState {
@@ -891,6 +891,7 @@ function ensureProduct(
     cycleBias: 1,
     depletedAt: null,
     lowHiddenAt: null,
+    lowPostponedUntil: null,
     catalogId: input.catalogId,
   };
   return { state: { ...state, products: [...state.products, product] }, product };
@@ -902,6 +903,7 @@ function restockProduct(product: Product, line: PurchaseLine): Product {
     tracked: true,
     depletedAt: null,
     lowHiddenAt: null,
+    lowPostponedUntil: null,
     stockRemoved: false,
     unit: line.unit || product.unit,
     measure: measureOf(line.unit || product.unit),
@@ -1263,7 +1265,7 @@ export function markPlenty(state: AppState, productId: string): AppState {
     ...state,
     products: state.products.map((product) =>
       product.id === productId
-        ? { ...product, tracked: true, depletedAt: null, lowHiddenAt: null, cycleBias: clamp(product.cycleBias * 1.25, 0.4, 2.5) }
+        ? { ...product, tracked: true, depletedAt: null, lowHiddenAt: null, lowPostponedUntil: null, cycleBias: clamp(product.cycleBias * 1.25, 0.4, 2.5) }
         : product,
     ),
   };
@@ -1276,6 +1278,29 @@ export function hideRunningLow(state: AppState, productId: string, now = Date.no
       product.id === productId ? { ...product, lowHiddenAt: new Date(now).toISOString() } : product,
     ),
   };
+}
+
+const LOW_POSTPONE_MS = 3 * 24 * 60 * 60 * 1000;
+
+/** Hides the running-low reminder until later. Receipts, fact, and free money stay unchanged. */
+export function postponeRunningLow(state: AppState, productId: string, now = Date.now(), ms = LOW_POSTPONE_MS): AppState {
+  const until = new Date(now + Math.max(ms, 0)).toISOString();
+  return {
+    ...state,
+    products: state.products.map((product) =>
+      product.id === productId ? { ...product, lowPostponedUntil: until } : product,
+    ),
+  };
+}
+
+/** Removes planned cart lines for this product. Receipts and fact stay unchanged. */
+export function removeProductFromCart(state: AppState, productId: string): AppState {
+  const product = state.products.find((entry) => entry.id === productId);
+  if (!product) return state;
+  const matches = cartItemsMatching(state, { productId: product.id, catalogId: product.catalogId, customName: product.name }, true, true);
+  if (!matches.length) return state;
+  const ids = new Set(matches.map((item) => item.id));
+  return touch({ ...state, list: state.list.filter((item) => !ids.has(item.id)) });
 }
 
 /** Drops the stock card and any duplicate with the same itemKey. Receipts and totals stay. */

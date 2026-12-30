@@ -96,3 +96,11 @@ export function isInCart(state: AppState, keyOrRef: string | CartRef, anyStore =
   }
   return state.list.some((item) => !item.separate && sameCartSlot(state, listItemRef(item), keyOrRef, anyStore, anyUnit));
 }
+
+/** Planned cart lines for the same shared matcher as isInCart. */
+export function cartItemsMatching(state: AppState, keyOrRef: string | CartRef, anyStore = false, anyUnit = false) {
+  if (typeof keyOrRef === "string") {
+    return state.list.filter((item) => !item.separate && listItemKey(state, item) === keyOrRef);
+  }
+  return state.list.filter((item) => !item.separate && sameCartSlot(state, listItemRef(item), keyOrRef, anyStore, anyUnit));
+}

@@ -17,6 +17,17 @@ export function isLowHidden(product: Pick<Product, "lowHiddenAt">, lastAt: numbe
   return true;
 }
 
+/** Postponed reminders stay out of «Заканчивается» until the chosen time. */
+export function isLowPostponed(product: Pick<Product, "lowPostponedUntil">, now: number) {
+  if (!product.lowPostponedUntil) return false;
+  const until = Date.parse(product.lowPostponedUntil);
+  return Number.isFinite(until) && until > now;
+}
+
+export function isLowSuppressed(product: Pick<Product, "lowHiddenAt" | "lowPostponedUntil">, lastAt: number | null, now: number) {
+  return isLowHidden(product, lastAt) || isLowPostponed(product, now);
+}
+
 export function needsRestock(product: Pick<Product, "depletedAt">, forecast: Forecast | null) {
   if (product.depletedAt) return true;
   if (!forecast || forecast.coldStart || forecast.status === "insufficient" || forecast.status === "untracked") return false;
@@ -58,7 +69,7 @@ export function stockCatalog(state: AppState, now: number) {
 /** Shared «Заканчивается» set for Home and Stock. Cart membership does not remove a row. */
 export function runningLowItems(state: AppState, now: number) {
   return stockCatalog(state, now).filter(
-    (item) => needsRestock(item.product, item.forecast) && !isLowHidden(item.product, lastPurchaseAt(state, item.product.id)),
+    (item) => needsRestock(item.product, item.forecast) && !isLowSuppressed(item.product, lastPurchaseAt(state, item.product.id), now),
   );
 }
 

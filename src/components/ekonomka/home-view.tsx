@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { Settings, CalendarDays, ChevronDown, ChevronRight } from "lucide-react";
+import { Settings, CalendarDays, Check, ChevronDown, ChevronRight } from "lucide-react";
 import { AccountChip } from "./account-chip";
 import { toast } from "sonner";
 import { budgetSnapshot, inPantry, isStockProduct, nearby, productLabel, storesOnMap, suggestPrice } from "@/lib/ekonomka/analytics";
@@ -11,7 +11,7 @@ import { radarScopeOf, readRadarPool, visibleRadarOffers, type RadarOffer } from
 import { radiusMetersOf } from "@/lib/ekonomka/upgrade";
 import { useCart } from "@/lib/ekonomka/context";
 import { round2, toCents } from "@/lib/ekonomka/ids";
-import { acceptRollover, applyDueAutoDebits, completePlannedSpendWithoutDebit, declineRollover, deletePlannedSpend, hideRunningLow, markPlannedSpendPaid, postponePlannedSpend, unmarkPlannedSpendPaid } from "@/lib/ekonomka/mutate";
+import { acceptRollover, applyDueAutoDebits, completePlannedSpendWithoutDebit, declineRollover, deletePlannedSpend, hideRunningLow, markPlannedSpendPaid, postponePlannedSpend, postponeRunningLow, removeProductFromCart, unmarkPlannedSpendPaid } from "@/lib/ekonomka/mutate";
 import { convertMinor, dayKey, formatDate, formatMoney, formatNearbyDistance, formatRadius, fromMinor, parseDayKey, prefersMetricDistance, startOfDay, toMinor } from "@/lib/ekonomka/money";
 import { plannedAmountMinor, plannedSpendWindowMinor, todayRadar } from "@/lib/ekonomka/planned";
 import { formatMinor, periodMandatoryMinor, reminderOccurrences, upcomingOccurrences } from "@/lib/ekonomka/recurring";
@@ -27,10 +27,28 @@ import { RecurringIcsButton, RecurringLine } from "./recurring-actions";
 import { Cash, StoreMark } from "./ui";
 import { useAddToCart } from "./use-add-to-cart";
 
-function CartBox({ label, planned, onAdd }: { label: string; planned: boolean; onAdd: () => void }) {
+function CartBox({ label, planned, onToggle }: { label: string; planned: boolean; onToggle: () => void }) {
   return (
-    <button type="button" role="checkbox" aria-checked={planned} aria-label={label} onClick={onAdd} className="grid size-11 shrink-0 place-items-center">
-      <span aria-hidden="true" className={`size-6 rounded-md border-2 border-primary ${planned ? "bg-primary" : "bg-card"}`} />
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={planned}
+      aria-label={label}
+      data-low-check={planned ? "on" : "off"}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onToggle();
+      }}
+      className="relative z-10 grid size-11 shrink-0 place-items-center"
+    >
+      <span
+        aria-hidden="true"
+        className={`grid size-6 place-items-center rounded-md border-2 ${planned ? "border-primary bg-primary text-paper" : "border-primary bg-card text-transparent"}`}
+      >
+        <Check className="size-4" strokeWidth={3} />
+      </span>
     </button>
   );
 }
@@ -82,13 +100,15 @@ function Ribbon({
 function StockLine({
   item,
   planned,
-  onAdd,
+  onToggle,
   onHide,
+  onPostpone,
 }: {
   item: { product: { id: string; unit: string; categoryId: string; name: string; catalogId?: string; depletedAt?: string | null }; forecast: ReturnType<typeof forecastFor> };
   planned: boolean;
-  onAdd: () => void;
+  onToggle: () => void;
   onHide: () => void;
+  onPostpone: () => void;
 }) {
   const { state } = useCart();
   const { open } = useSheet();
@@ -116,11 +136,20 @@ function StockLine({
             </button>
           ) : null}
         </div>
-        <CartBox label={`${t("common.add")} ${name}`} planned={planned} onAdd={onAdd} />
+        <CartBox
+          label={planned ? t("home.unselectLow", { name }) : t("home.selectLow", { name })}
+          planned={planned}
+          onToggle={onToggle}
+        />
       </div>
-      <button type="button" className="inline-flex min-h-11 w-full items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-center text-sm font-bold text-ink" onClick={onHide}>
-        {t("home.hideLow")}
-      </button>
+      <div className="grid min-w-0 grid-cols-2 gap-2">
+        <button type="button" className="inline-flex min-h-11 min-w-0 items-center justify-center rounded-full border border-primary bg-primary-soft px-2 text-center text-sm font-bold leading-tight text-ink" onClick={onHide}>
+          {t("home.hideLowHide")}
+        </button>
+        <button type="button" className="inline-flex min-h-11 min-w-0 items-center justify-center rounded-full border border-primary bg-paper px-2 text-center text-sm font-bold leading-tight text-ink" onClick={onPostpone}>
+          {t("home.hideLowPostpone")}
+        </button>
+      </div>
     </li>
   );
 }
@@ -583,11 +612,28 @@ export function HomeView() {
                   key={item.product.id}
                   item={item}
                   planned={inCart(item.product)}
-                  onAdd={() => addProduct(item.product.id)}
+                  onToggle={() => {
+                    if (inCart(item.product)) {
+                      const before = state;
+                      update((current) => removeProductFromCart(current, item.product.id));
+                      toast(t("home.unselectLow", { name: productLabel(item.product, t) }), {
+                        action: { label: t("home.undo"), onClick: () => replace(before) },
+                      });
+                      return;
+                    }
+                    addProduct(item.product.id);
+                  }}
                   onHide={() => {
                     const before = state;
                     update((current) => hideRunningLow(current, item.product.id));
                     toast(t("home.hiddenLow"), {
+                      action: { label: t("home.undo"), onClick: () => replace(before) },
+                    });
+                  }}
+                  onPostpone={() => {
+                    const before = state;
+                    update((current) => postponeRunningLow(current, item.product.id));
+                    toast(t("home.postponedLow"), {
                       action: { label: t("home.undo"), onClick: () => replace(before) },
                     });
                   }}
