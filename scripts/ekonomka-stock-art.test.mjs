@@ -30,6 +30,10 @@ test("stock cards pick product pictures and a category fallback", () => {
   assert.equal(art.productArtKey({ id: "prd_melon", name: "Дыня", categoryId: "drinks" }, "Дыня"), "melon");
   assert.equal(art.productArtKey({ id: "prd_soap", name: "Средство для посуды", catalogId: "dishsoap", categoryId: "home" }, "Средство для посуды"), "dishsoap");
   assert.equal(art.productArtKey({ id: "coffee", name: "Coffee", catalogId: "coffee", categoryId: "drinks" }, "Кофе"), "coffee");
+  assert.equal(art.productArtKey({ id: "olive", name: "Olive oil", categoryId: "pantry" }, "Оливковое масло"), "olive");
+  for (const key of art.PRODUCT_ART_KEYS) {
+    assert.equal(readFileSync(new URL(`../public/stock-art/${key}.jpg`, import.meta.url)).length > 1000, true, key);
+  }
   assert.equal(art.productArtKey({ id: "prd_custom", name: "Домашний соус", categoryId: "pantry" }, "Домашний соус"), "pantry");
   assert.equal(art.productArtKey({ id: "prd_custom", name: "Своя вещь", categoryId: "care" }, "Своя вещь"), "care");
   assert.equal(art.productArtKey({ id: "prd_custom", name: "Свой напиток", categoryId: "drinks" }, "Свой напиток"), "drinks");

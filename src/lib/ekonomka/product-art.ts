@@ -3,7 +3,7 @@ export const PRODUCT_ART_KEYS = [
   "potato", "carrot", "onion", "tomato", "cucumber", "cabbage", "pepper", "garlic", "beet", "lettuce",
   "orange", "lemon", "grape", "pear", "strawberry", "avocado", "mushroom",
   "chicken", "beef", "sausage", "fish", "shrimp",
-  "rice", "pasta", "flour", "sugar", "oil", "oats", "beans", "honey", "tea", "coffee", "water", "juice",
+  "rice", "pasta", "flour", "sugar", "oil", "olive", "oats", "beans", "honey", "tea", "coffee", "water", "juice",
   "chocolate", "cookie", "chips", "nuts", "icecream", "pizza", "fries",
   "detergent", "dishsoap", "soap", "paper", "toothpaste", "petfood",
   "produce", "dairy", "meat", "bakery", "pantry", "canned", "snacks", "frozen", "drinks", "diet",
@@ -63,7 +63,7 @@ const ITEM_ART: Record<string, ProductArtKey> = {
 
 const SEED_ART: Record<string, ProductArtKey> = {
   milk: "milk", eggs: "eggs", coffee: "coffee", bread: "bread", bananas: "banana", detergent: "detergent",
-  yogurt: "yogurt", olive: "oil", pasta: "pasta", chicken: "chicken", apples: "apples", soap: "soap",
+  yogurt: "yogurt", olive: "olive", pasta: "pasta", chicken: "chicken", apples: "apples", soap: "soap",
   cereal: "cereal", dog: "petfood", towels: "paper",
 };
 
@@ -84,7 +84,7 @@ const NAME_ART: Record<string, ProductArtKey> = {
   soap: "soap", мыло: "soap",
   "paper towels": "paper", "бумажные полотенца": "paper",
   "dog food": "petfood", "корм для собак": "petfood",
-  "olive oil": "oil",
+  "olive oil": "olive", "оливковое масло": "olive", "олія оливкова": "olive",
 };
 
 const NAME_HINTS: Array<[string, ProductArtKey]> = [
@@ -94,6 +94,8 @@ const NAME_HINTS: Array<[string, ProductArtKey]> = [
   ["для посуд", "dishsoap"],
   ["овсяные хлопья", "cereal"],
   ["молотый кофе", "coffee"],
+  ["оливковое масло", "olive"],
+  ["olive oil", "olive"],
   ["дыня", "melon"],
   ["melon", "melon"],
   ["арбуз", "melon"],
