@@ -1,13 +1,8 @@
 import { round2 } from "./ids";
 import type { Unit } from "./types";
+import { UNIT_CODES, convertQty, roundQty, stepForUnit } from "./units";
 
-export const QTY_UNITS: Unit[] = ["pcs", "l", "ml", "kg", "g", "pack", "oz", "lb"];
-
-function roundQty(value: number) {
-  if (!Number.isFinite(value) || value <= 0) return null;
-  const next = Math.round(value * 1000) / 1000;
-  return next > 0 ? next : null;
-}
+export const QTY_UNITS: Unit[] = UNIT_CODES;
 
 function scalePrice(price: number | null | undefined, fromQty: number, toQty: number) {
   if (price == null || !Number.isFinite(price)) return price ?? null;
@@ -40,16 +35,7 @@ export function retargetMeasure(
 
 /** Converts a quantity into another unit of the same measure. Different measures stay separate. */
 export function combineQty(quantity: number, from: Unit, into: Unit) {
-  const factor = from === into ? 1
-    : from === "l" && into === "ml" ? 1000
-    : from === "ml" && into === "l" ? 0.001
-    : from === "kg" && into === "g" ? 1000
-    : from === "g" && into === "kg" ? 0.001
-    : from === "lb" && into === "oz" ? 16
-    : from === "oz" && into === "lb" ? 1 / 16
-    : null;
-  if (factor == null) return null;
-  return roundQty(quantity * factor);
+  return convertQty(quantity, from, into);
 }
 
 const UNIT_TOKEN =
@@ -99,13 +85,11 @@ export function splitSpokenItems(raw: string): string[] {
 }
 
 export function stepFor(unit: Unit) {
-  if (unit === "l" || unit === "kg" || unit === "lb") return 0.5;
-  if (unit === "ml" || unit === "g" || unit === "oz") return 50;
-  return 1;
+  return stepForUnit(unit);
 }
 
 export function bumpQty(quantity: number, unit: Unit, dir: 1 | -1) {
   const current = Number.isFinite(quantity) && quantity > 0 ? quantity : 1;
-  const next = round2(current + dir * stepFor(unit));
-  return next > 0 ? next : current;
+  const next = roundQty(current + dir * stepFor(unit));
+  return next ?? current;
 }

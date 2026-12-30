@@ -21,6 +21,7 @@ import { periodMandatoryMinor } from "./recurring";
 import { SAMPLE_PRODUCT_IDS } from "./seed";
 import type { AppState, CurrencyCode, Deal, LedgerEntry, ListItem, Product, Receipt, SpendId, UnitSystem } from "./types";
 import { HIDEABLE_SPEND } from "./types";
+import { qtyToKg, qtyToLiters } from "./units";
 
 const DAY = 86_400_000;
 
@@ -257,14 +258,10 @@ export function canHide(entry: LedgerEntry) {
 
 export function packageStd(product: Product) {
   if (product.measure === "mass") {
-    if (product.unit === "g") return { qty: product.unitVolume / 1000, basis: "kg" as const };
-    if (product.unit === "oz") return { qty: product.unitVolume * 0.0283495, basis: "kg" as const };
-    if (product.unit === "lb") return { qty: product.unitVolume * 0.453592, basis: "kg" as const };
-    return { qty: product.unitVolume, basis: "kg" as const };
+    return { qty: qtyToKg(product.unitVolume, product.unit) ?? product.unitVolume, basis: "kg" as const };
   }
   if (product.measure === "volume") {
-    if (product.unit === "ml") return { qty: product.unitVolume / 1000, basis: "l" as const };
-    return { qty: product.unitVolume, basis: "l" as const };
+    return { qty: qtyToLiters(product.unitVolume, product.unit) ?? product.unitVolume, basis: "l" as const };
   }
   return { qty: product.unitVolume || 1, basis: "pcs" as const };
 }

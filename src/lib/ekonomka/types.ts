@@ -1,3 +1,8 @@
+import type { Unit, Measure } from "./units";
+
+export type { Unit, Measure } from "./units";
+export { SHOP_UNITS } from "./units";
+
 export const APP_VERSION = 2 as const;
 
 export type RegionCode = "UA" | "EU" | "US" | "CA";
@@ -24,9 +29,6 @@ export type CurrencyCode =
   | "MDL";
 export type UnitSystem = "METRIC" | "IMPERIAL";
 export type SubscriptionTier = "FREE" | "PRO";
-export type Unit = "pcs" | "pack" | "kg" | "g" | "l" | "ml" | "oz" | "lb";
-export const SHOP_UNITS: Unit[] = ["pcs", "kg", "g", "pack", "l", "ml"];
-export type Measure = "mass" | "volume" | "count";
 export type Tone = "navy" | "teal" | "persimmon" | "sand" | "mist";
 export type StoreCategory = "grocery" | "drugstore" | "home" | "online" | "bakery" | "market" | "other";
 export type BarcodeFormat = "EAN13" | "EAN8" | "CODE128" | "CODE39" | "QR" | "AZTEC" | "PDF417";

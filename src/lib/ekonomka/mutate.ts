@@ -739,8 +739,7 @@ function wholeMinor(value: number | null | undefined) {
 }
 
 function asUnit(value?: string): Unit | undefined {
-  if (value === "pcs" || value === "pack" || value === "kg" || value === "g" || value === "l" || value === "ml" || value === "oz" || value === "lb") return value;
-  return undefined;
+  return asStockUnit(value);
 }
 
 /** Adds or merges a planned line. Prices enter as whole minor units. */

@@ -1,18 +1,14 @@
 import { normalizeName } from "./ids";
 import { purchasesOf } from "./predict";
 import type { AppState, Measure, Unit } from "./types";
-
-const UNITS = new Set<Unit>(["pcs", "pack", "kg", "g", "l", "ml", "oz", "lb"]);
+import { asUnit, measureOfUnit as registryMeasure } from "./units";
 
 export function asStockUnit(value?: string | null): Unit | undefined {
-  if (value && UNITS.has(value as Unit)) return value as Unit;
-  return undefined;
+  return asUnit(value);
 }
 
-export function measureOfUnit(unit: Unit): Measure {
-  if (unit === "kg" || unit === "g" || unit === "lb" || unit === "oz") return "mass";
-  if (unit === "l" || unit === "ml") return "volume";
-  return "count";
+export function measureOfUnit(unit: Unit | string): Measure {
+  return registryMeasure(asUnit(unit) ?? "pcs");
 }
 
 function plannedLine(state: AppState, product: { id: string; name: string; catalogId?: string }) {

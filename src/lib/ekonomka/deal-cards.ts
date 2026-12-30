@@ -4,6 +4,7 @@ import { fromMinor, haversineKm, toMinor } from "./money";
 import { radiusMetersOf } from "./upgrade";
 import { forecastFor, purchasesOf } from "./predict";
 import type { AppState, CurrencyCode, Unit } from "./types";
+import { asUnit } from "./units";
 
 /** Catalog products the radar may share. Free text never enters the area pool. */
 export const RADAR_PRODUCTS = ["coffee", "detergent", "bananas", "cereal", "eggs", "yogurt", "soap", "olive"] as const;
@@ -95,7 +96,7 @@ export function publicDeal(input: {
   const validUntil = input.validUntil && !Number.isNaN(Date.parse(input.validUntil))
     ? input.validUntil
     : new Date(Date.parse(updatedAt) + 14 * 86_400_000).toISOString();
-  const unit = input.unit === "kg" || input.unit === "g" || input.unit === "l" || input.unit === "ml" || input.unit === "pack" || input.unit === "oz" || input.unit === "lb" ? input.unit : "pcs";
+  const unit = asUnit(input.unit) ?? "pcs";
   return {
     id,
     country,
