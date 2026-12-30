@@ -45,7 +45,7 @@ function keepStockRow(
 export function stockCatalog(state: AppState, now: number) {
   const byKey = new Map<string, { product: Product; forecast: Forecast | null }>();
   for (const product of state.products) {
-    if (!inPantry(state, product) || !isStockProduct(state, product)) continue;
+    if (product.stockRemoved || !inPantry(state, product) || !isStockProduct(state, product)) continue;
     const row = { product, forecast: forecastFor(state, product.id, now) };
     const key = stockIdentityKey(state, product);
     const prev = byKey.get(key);

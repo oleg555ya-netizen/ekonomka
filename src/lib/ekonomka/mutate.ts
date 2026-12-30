@@ -1,4 +1,5 @@
 import { combineQty, inferUnit, parseNamedAmount, retargetMeasure } from "./amount";
+import { stockIdentityKey } from "./running-low";
 import { catalogCategory } from "./categories";
 import { CATEGORY_SEEDS, FREE_BANK_LIMIT, FREE_LOYALTY_LIMIT, REGIONS, alignedPlace, chainKey, citiesFor, locateStores, placeFor, regionById, storesFor } from "./catalog";
 import { clamp, fromCents, lineCents, normalizeName, round2, toCents, uid } from "./ids";
@@ -899,6 +900,7 @@ function restockProduct(product: Product, line: PurchaseLine): Product {
     tracked: true,
     depletedAt: null,
     lowHiddenAt: null,
+    stockRemoved: false,
     unit: line.unit || product.unit,
     measure: line.measure || product.measure,
     categoryId: line.categoryId || product.categoryId,
@@ -1272,6 +1274,19 @@ export function hideRunningLow(state: AppState, productId: string, now = Date.no
       product.id === productId ? { ...product, lowHiddenAt: new Date(now).toISOString() } : product,
     ),
   };
+}
+
+/** Drops the stock card and any duplicate with the same itemKey. Receipts and totals stay. */
+export function removeStockProduct(state: AppState, productId: string): AppState {
+  const product = state.products.find((entry) => entry.id === productId);
+  if (!product || product.stockRemoved) return state;
+  const key = stockIdentityKey(state, product);
+  return touch({
+    ...state,
+    products: state.products.map((entry) =>
+      entry.id === productId || stockIdentityKey(state, entry) === key ? { ...entry, stockRemoved: true } : entry,
+    ),
+  });
 }
 
 export function setTracked(state: AppState, productId: string, tracked: boolean): AppState {

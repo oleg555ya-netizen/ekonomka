@@ -225,6 +225,8 @@ export type Product = {
   depletedAt: string | null;
   /** Hidden from Home «Заканчивается» until the next restock cycle. */
   lowHiddenAt?: string | null;
+  /** Removed from the stock list. Receipts stay, so paid fact does not change. */
+  stockRemoved?: boolean;
   catalogId?: string;
 };
 

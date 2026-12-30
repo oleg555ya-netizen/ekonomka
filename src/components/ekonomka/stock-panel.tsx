@@ -1,21 +1,26 @@
 import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
+import { Trash2 } from "lucide-react";
+import { toast } from "sonner";
 import { productLabel, suggestPrice } from "@/lib/ekonomka/analytics";
 import { isInCart } from "@/lib/ekonomka/cart";
 import { useCart } from "@/lib/ekonomka/context";
 import { useT } from "@/lib/ekonomka/i18n";
 import { toMinor } from "@/lib/ekonomka/money";
+import { removeStockProduct } from "@/lib/ekonomka/mutate";
 import { purchasesOf } from "@/lib/ekonomka/predict";
 import { categoryForLine } from "@/lib/ekonomka/quick-catalog";
 import { runningLowItems, stockCatalog } from "@/lib/ekonomka/running-low";
 import { canUse } from "@/lib/ekonomka/upgrade";
 import type { StockStatus } from "@/lib/ekonomka/types";
 import { shownQty } from "./qty-pill";
-import { StatusPill, StoreMark, chipOff, chipOn } from "./ui";
+import { StatusPill, StoreMark, buzz } from "./ui";
 import { useAddToCart } from "./use-add-to-cart";
 
 const ADD_BUTTON =
-  "mt-auto inline-flex h-11 w-full shrink-0 items-center justify-center rounded-full bg-accent px-3 text-center text-sm font-bold text-paper";
+  "inline-flex h-11 min-w-0 flex-1 items-center justify-center rounded-full bg-accent px-3 text-center text-sm font-bold text-paper";
+const FILTER_BUTTON =
+  "inline-flex h-11 w-full min-w-0 items-center justify-center whitespace-nowrap rounded-full border px-1 text-center text-xs font-bold leading-none";
 
 function stockStatus(product: { depletedAt: string | null }, forecast: { status: StockStatus } | null | undefined): StockStatus | "empty" {
   if (product.depletedAt) return "empty";
@@ -23,7 +28,7 @@ function stockStatus(product: { depletedAt: string | null }, forecast: { status:
 }
 
 export function StockPanel() {
-  const { state } = useCart();
+  const { state, update, replace } = useCart();
   const addPlanned = useAddToCart();
   const now = useMemo(() => Date.now(), [state]);
   const [filter, setFilter] = useState<"all" | StockStatus>("all");
@@ -50,6 +55,14 @@ export function StockPanel() {
     in_stock: catalog.filter(({ product, forecast }) => stockStatus(product, forecast) === "in_stock").length,
     untracked: catalog.filter(({ product, forecast }) => stockStatus(product, forecast) === "untracked").length,
   };
+  function removeProduct(productId: string) {
+    const before = state;
+    update((current) => removeStockProduct(current, productId));
+    buzz();
+    toast(t("wallet.removedStock"), {
+      action: { label: t("home.undo"), onClick: () => replace(before) },
+    });
+  }
   function addProduct(productId: string) {
     const product = state.products.find((entry) => entry.id === productId);
     if (!product) return;
@@ -75,12 +88,33 @@ export function StockPanel() {
   return (
     <section className="grid min-w-0 gap-3">
       <input className="h-12 rounded-2xl border border-line bg-card px-3 text-base" placeholder={t("wallet.search")} value={query} onChange={(event) => setQuery(event.target.value)} />
-      <div className="flex min-w-0 flex-wrap gap-2">
-        {(["all", "running_low", "empty", "in_stock", "untracked"] as const).map((item) => (
-          <button key={item} type="button" className={`${filter === item ? chipOn : chipOff} whitespace-nowrap`} aria-pressed={filter === item} onClick={() => setFilter(item)}>
-            {item === "all" ? t("common.all") : item === "running_low" ? t("wallet.running") : item === "empty" ? t("wallet.buy") : item === "in_stock" ? t("wallet.inStock") : t("wallet.off")} ({counts[item]})
-          </button>
-        ))}
+      <div className="grid min-w-0 gap-2">
+        <div className="grid min-w-0 grid-cols-[auto_minmax(0,1.25fr)_minmax(0,1.1fr)] gap-2">
+          {(["all", "running_low", "empty"] as const).map((item) => (
+            <button
+              key={item}
+              type="button"
+              className={`${FILTER_BUTTON} ${filter === item ? "border-primary bg-primary text-paper" : "border-primary bg-primary-soft text-ink"}`}
+              aria-pressed={filter === item}
+              onClick={() => setFilter(item)}
+            >
+              {item === "all" ? t("common.all") : item === "running_low" ? t("wallet.running") : t("wallet.buy")} ({counts[item]})
+            </button>
+          ))}
+        </div>
+        <div className="grid min-w-0 grid-cols-2 gap-2">
+          {(["in_stock", "untracked"] as const).map((item) => (
+            <button
+              key={item}
+              type="button"
+              className={`${FILTER_BUTTON} ${filter === item ? "border-primary bg-primary text-paper" : "border-primary bg-primary-soft text-ink"}`}
+              aria-pressed={filter === item}
+              onClick={() => setFilter(item)}
+            >
+              {item === "in_stock" ? t("wallet.inStock") : t("wallet.off")} ({counts[item]})
+            </button>
+          ))}
+        </div>
       </div>
       <ul className="grid items-stretch gap-2 md:grid-cols-2 lg:grid-cols-3">
         {rows.map(({ product, forecast }) => {
@@ -113,9 +147,19 @@ export function StockPanel() {
                   </span>
                 </span>
               </Link>
-              <button type="button" className={ADD_BUTTON} onClick={() => addProduct(product.id)}>
-                {t("list.addLine")}
-              </button>
+              <div className="mt-auto flex h-11 min-w-0 items-stretch gap-2">
+                <button type="button" className={ADD_BUTTON} onClick={() => addProduct(product.id)}>
+                  {t("list.addLine")}
+                </button>
+                <button
+                  type="button"
+                  className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-line bg-paper text-ink"
+                  aria-label={`${t("common.remove")} ${name}`}
+                  onClick={() => removeProduct(product.id)}
+                >
+                  <Trash2 className="size-4" aria-hidden />
+                </button>
+              </div>
             </li>
           );
         })}

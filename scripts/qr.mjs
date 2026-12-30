@@ -8,6 +8,13 @@ import QRCode from "qrcode";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const outDir = path.join(root, ".artifacts");
 const outFile = path.join(outDir, "latest-qr.png");
+const desktopFile = path.join(os.homedir(), "Desktop", "ekonomka-qr.png");
+const qrOptions = {
+  errorCorrectionLevel: "H",
+  margin: 4,
+  scale: 16,
+  color: { dark: "#000000", light: "#ffffff" },
+};
 
 function lanAddress() {
   for (const list of Object.values(os.networkInterfaces())) {
@@ -62,8 +69,11 @@ async function previewUrl() {
 const url = await previewUrl();
 const rev = revision();
 await mkdir(outDir, { recursive: true });
-await QRCode.toFile(outFile, url, { width: 512, margin: 2 });
-const ascii = await QRCode.toString(url, { type: "terminal", small: true });
+await QRCode.toFile(outFile, url, qrOptions);
+if (process.env.GITHUB_ACTIONS !== "true") {
+  await QRCode.toFile(desktopFile, url, qrOptions);
+}
+const ascii = await QRCode.toString(url, { type: "terminal", errorCorrectionLevel: "H", margin: 2 });
 const note = [`preview ${url}`, `revision ${rev}`, `png ${outFile}`, ""].join("\n");
 await writeFile(path.join(outDir, "latest-qr.txt"), `${note}${url}\n`, "utf8");
 process.stdout.write(`${note}${ascii}\n`);

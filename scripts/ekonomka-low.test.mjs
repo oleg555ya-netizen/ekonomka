@@ -109,3 +109,15 @@ test("stock and home share one running-low set and collapse duplicate item keys"
   state = mutate.addToCart(state, { productId: lowIds[0], quantity: 1, paidMinor: 100, reason: "manual", unit: "l" });
   assert.deepEqual(low.runningLowItems(state, now).map((item) => item.product.id), lowIds);
 });
+
+test("removing a stock card leaves receipts and fact totals unchanged", () => {
+  let state = household();
+  const receipts = state.receipts.length;
+  const spent = state.receipts.reduce((sum, receipt) => sum + receipt.items.length, 0);
+  state = mutate.removeStockProduct(state, "prd_milk");
+  assert.equal(low.stockCatalog(state, Date.now()).length, 0);
+  assert.equal(low.runningLowItems(state, Date.now()).length, 0);
+  assert.equal(state.receipts.length, receipts);
+  assert.equal(state.receipts.reduce((sum, receipt) => sum + receipt.items.length, 0), spent);
+  assert.equal(state.products[0]?.stockRemoved, true);
+});
