@@ -1,3 +1,8 @@
+import type { Unit, Measure } from "./units";
+
+export type { Unit, Measure } from "./units";
+export { SHOP_UNITS } from "./units";
+
 export const APP_VERSION = 2 as const;
 
 export type RegionCode = "UA" | "EU" | "US" | "CA";
@@ -24,9 +29,6 @@ export type CurrencyCode =
   | "MDL";
 export type UnitSystem = "METRIC" | "IMPERIAL";
 export type SubscriptionTier = "FREE" | "PRO";
-export type Unit = "pcs" | "pack" | "kg" | "g" | "l" | "ml" | "oz" | "lb";
-export const SHOP_UNITS: Unit[] = ["pcs", "kg", "g", "pack", "l", "ml"];
-export type Measure = "mass" | "volume" | "count";
 export type Tone = "navy" | "teal" | "persimmon" | "sand" | "mist";
 export type StoreCategory = "grocery" | "drugstore" | "home" | "online" | "bakery" | "market" | "other";
 export type BarcodeFormat = "EAN13" | "EAN8" | "CODE128" | "CODE39" | "QR" | "AZTEC" | "PDF417";
@@ -223,6 +225,12 @@ export type Product = {
   tracked: boolean;
   cycleBias: number;
   depletedAt: string | null;
+  /** Hidden from Home «Заканчивается» until the next restock cycle. */
+  lowHiddenAt?: string | null;
+  /** Hidden from «Заканчивается» until this time. Does not change fact or free money. */
+  lowPostponedUntil?: string | null;
+  /** Removed from the stock list. Receipts stay, so paid fact does not change. */
+  stockRemoved?: boolean;
   catalogId?: string;
 };
 
@@ -230,6 +238,7 @@ export type ReceiptItem = {
   id: string;
   productId: string;
   quantity: number;
+  unit?: Unit;
   unitVolume: number;
   regularUnit: number | null;
   paidUnit: number;
@@ -341,13 +350,19 @@ export type PlannedSpendStatus = "planned" | "paid";
 export type PlannedSpend = {
   id: string;
   title: string;
-  amountMinor: number;
+  /** Null means the amount is still unknown and must not enter the budget as 0. */
+  amountMinor: number | null;
   currency: CurrencyCode;
   dateKey: string;
   status: PlannedSpendStatus;
   paidAmountMinor: number | null;
   paidAt: string | null;
   createdAt: string;
+  categoryId?: string;
+  autoDebit?: boolean;
+  autoDebited?: boolean;
+  needsCheck?: boolean;
+  receiptId?: string | null;
 };
 
 export type RecurringPayment = {
@@ -401,6 +416,7 @@ export type Forecast = {
 export type PurchasePoint = {
   at: number;
   qty: number;
+  unit?: Unit;
   paidUnit: number;
   regularUnit: number | null;
   storeId: string;

@@ -74,7 +74,7 @@ export function listItemKey(state: AppState, item: ListItem) {
   return itemKey(state, listItemRef(item));
 }
 
-function sameCartSlot(state: AppState, left: CartRef, right: CartRef, anyStore = false) {
+function sameCartSlot(state: AppState, left: CartRef, right: CartRef, anyStore = false, anyUnit = false) {
   const sameIdentity = identityPart(state, left) === identityPart(state, right);
   const sameName = Boolean(namePart(state, left)) && namePart(state, left) === namePart(state, right);
   if (!sameIdentity && !sameName) return false;
@@ -82,6 +82,7 @@ function sameCartSlot(state: AppState, left: CartRef, right: CartRef, anyStore =
   const rightStore = storePart(state, right.storeId, right.storeName);
   if (!anyStore && leftStore !== rightStore) return false;
   if (anyStore && leftStore && rightStore && leftStore !== rightStore) return false;
+  if (anyUnit) return true;
   const leftUnit = (left.unit ?? "").trim();
   const rightUnit = (right.unit ?? "").trim();
   if (leftUnit && rightUnit && leftUnit !== rightUnit) return false;
@@ -89,9 +90,17 @@ function sameCartSlot(state: AppState, left: CartRef, right: CartRef, anyStore =
 }
 
 /** True when this name + store + unit is already on the planned cart. */
-export function isInCart(state: AppState, keyOrRef: string | CartRef, anyStore = false) {
+export function isInCart(state: AppState, keyOrRef: string | CartRef, anyStore = false, anyUnit = false) {
   if (typeof keyOrRef === "string") {
     return state.list.some((item) => !item.separate && listItemKey(state, item) === keyOrRef);
   }
-  return state.list.some((item) => !item.separate && sameCartSlot(state, listItemRef(item), keyOrRef, anyStore));
+  return state.list.some((item) => !item.separate && sameCartSlot(state, listItemRef(item), keyOrRef, anyStore, anyUnit));
+}
+
+/** Planned cart lines for the same shared matcher as isInCart. */
+export function cartItemsMatching(state: AppState, keyOrRef: string | CartRef, anyStore = false, anyUnit = false) {
+  if (typeof keyOrRef === "string") {
+    return state.list.filter((item) => !item.separate && listItemKey(state, item) === keyOrRef);
+  }
+  return state.list.filter((item) => !item.separate && sameCartSlot(state, listItemRef(item), keyOrRef, anyStore, anyUnit));
 }

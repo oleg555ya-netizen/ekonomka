@@ -21,6 +21,7 @@ import { periodMandatoryMinor } from "./recurring";
 import { SAMPLE_PRODUCT_IDS } from "./seed";
 import type { AppState, CurrencyCode, Deal, LedgerEntry, ListItem, Product, Receipt, SpendId, UnitSystem } from "./types";
 import { HIDEABLE_SPEND } from "./types";
+import { qtyToKg, qtyToLiters } from "./units";
 
 const DAY = 86_400_000;
 
@@ -38,6 +39,8 @@ export type BudgetSnapshot = {
   saved: number;
   available: number;
   daily: number;
+  /** Remainder after fact and unpaid obligations. Cart plan stays out, so this is not Free. */
+  forecastRemain: number;
 };
 
 export function lineSaved(paidUnit: number, regularUnit: number | null, quantity: number, currency?: CurrencyCode) {
@@ -116,12 +119,14 @@ export function budgetSnapshot(state: AppState, now: number): BudgetSnapshot {
   const freeCents = toCents(total, currency) - spentCents - toCents(cart, currency) + toCents(back, currency) - planMinor;
   const available = fromCents(freeCents, currency);
   const daily = fromCents(freeCents > 0 ? Math.round(freeCents / daysLeft) : 0, currency);
+  /** Forecast remainder = budget total − fact + planned returns − unpaid bills − unpaid calendar spends. */
+  const forecastRemain = fromCents(toCents(total, currency) - spentCents + toCents(back, currency) - planMinor, currency);
   let saved = 0;
   for (const receipt of state.receipts) {
     if (!inPeriod(receipt.purchasedAt, start, end)) continue;
     saved += toCents(receiptAmountToBase(receiptSaved(receipt), receipt, currency), currency);
   }
-  return { start, end, daysLeft, daysTotal, base, rollover, total, spent: fromCents(spentCents, currency), cart, back, saved: fromCents(saved, currency), available, daily };
+  return { start, end, daysLeft, daysTotal, base, rollover, total, spent: fromCents(spentCents, currency), cart, back, saved: fromCents(saved, currency), available, daily, forecastRemain };
 }
 
 export function settlePeriods(state: AppState, now = Date.now()): AppState {
@@ -257,14 +262,10 @@ export function canHide(entry: LedgerEntry) {
 
 export function packageStd(product: Product) {
   if (product.measure === "mass") {
-    if (product.unit === "g") return { qty: product.unitVolume / 1000, basis: "kg" as const };
-    if (product.unit === "oz") return { qty: product.unitVolume * 0.0283495, basis: "kg" as const };
-    if (product.unit === "lb") return { qty: product.unitVolume * 0.453592, basis: "kg" as const };
-    return { qty: product.unitVolume, basis: "kg" as const };
+    return { qty: qtyToKg(product.unitVolume, product.unit) ?? product.unitVolume, basis: "kg" as const };
   }
   if (product.measure === "volume") {
-    if (product.unit === "ml") return { qty: product.unitVolume / 1000, basis: "l" as const };
-    return { qty: product.unitVolume, basis: "l" as const };
+    return { qty: qtyToLiters(product.unitVolume, product.unit) ?? product.unitVolume, basis: "l" as const };
   }
   return { qty: product.unitVolume || 1, basis: "pcs" as const };
 }

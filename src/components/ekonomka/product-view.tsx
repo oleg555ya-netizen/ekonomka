@@ -10,6 +10,7 @@ import { toMinor } from "@/lib/ekonomka/money";
 import { formatFullDate, formatMoney } from "@/lib/ekonomka/money";
 import { forecastFor } from "@/lib/ekonomka/predict";
 import { categoryForLine } from "@/lib/ekonomka/quick-catalog";
+import { stockDisplayUnit, stockFactUnit } from "@/lib/ekonomka/stock-unit";
 import { dayWord, useT } from "@/lib/ekonomka/i18n";
 import { setCartPane } from "@/lib/ekonomka/nav";
 import { canUse } from "@/lib/ekonomka/upgrade";
@@ -114,7 +115,7 @@ export function ProductView({ productId }: { productId: string }) {
         ) : null}
       </section>
       <div className="grid grid-cols-2 gap-2">
-        {isInCart(state, { productId: product.id, unit: product.unit }, true) ? (
+        {isInCart(state, { productId: product.id, unit: stockDisplayUnit(state, product) }, true, true) ? (
           <Link to="/list" className={btnPrimary} onClick={() => setCartPane("list")}>{t("home.openCart")}</Link>
         ) : (
           <button
@@ -131,7 +132,7 @@ export function ProductView({ productId }: { productId: string }) {
                 priceUnset: paidMinor == null,
                 regularMinor,
                 reason: forecast?.status === "empty" || forecast?.status === "running_low" ? "prediction" : "manual",
-                unit: product.unit,
+                unit: stockFactUnit(state, product),
                 categoryId: categoryForLine({ productId: product.id }, product.categoryId),
               }, t("product.added"));
             }}

@@ -253,6 +253,7 @@ export function SpendPanel({ categoryId, onBack, onOpenCart }: { categoryId: Spe
             <QtyPill
               quantity={Number(line.qty.replace(",", ".")) || 1}
               unit={line.unit}
+              categoryId={category}
               onChange={(next) => patch({ qty: String(next.quantity), unit: next.unit })}
             />
             <input className={fieldClass} inputMode="decimal" value={line.amount} placeholder={t("cart.billAmount")} onChange={(event) => patch({ amount: event.target.value })} />

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { register } from "node:module";
 import test from "node:test";
 
@@ -22,6 +23,9 @@ const seed = await import("../src/lib/ekonomka/seed.ts");
 const analytics = await import("../src/lib/ekonomka/analytics.ts");
 const mutate = await import("../src/lib/ekonomka/mutate.ts");
 const money = await import("../src/lib/ekonomka/money.ts");
+const planned = await import("../src/lib/ekonomka/planned.ts");
+const upgrade = await import("../src/lib/ekonomka/upgrade.ts");
+const i18n = await import("../src/lib/ekonomka/i18n.ts");
 
 function freeMinor(state) {
   return money.toMinor(analytics.budgetSnapshot(state, Date.now()).available, state.settings.currency);
@@ -115,4 +119,99 @@ test("planned spend pay and undo stay in minor units after HUF conversion", () =
   assert.equal(Number.isInteger(freeMinor(state)), true);
   state = mutate.unmarkPlannedSpendPaid(state, state.plannedSpends[0].id);
   assert.equal(state.plannedSpends[0].status, "planned");
+});
+
+test("home budget card renders the upcoming-bills bar and drops duplicate spent and cart rows", () => {
+  const source = readFileSync(new URL("../src/components/ekonomka/home-view.tsx", import.meta.url), "utf8");
+  assert.match(source, /data-budget-bills=""/);
+  assert.match(source, /t\("home.freeBills"\)/);
+  assert.match(source, /tone="primary"/);
+  assert.equal(source.includes('t("home.freeFact")'), false);
+  assert.equal(source.includes('t("home.freeCart")'), false);
+  assert.equal(i18n.translate("ru", "home.freeBills"), "Предстоящие обязательные платежи");
+  assert.equal(i18n.translate("ru", "home.spentHint"), "Потрачено за период");
+  assert.equal(i18n.translate("ru", "home.cartHint"), "Запланировано в корзине");
+});
+
+test("home budget card replaces the unpaid-forecast dash with a green remainder value", () => {
+  const source = readFileSync(new URL("../src/components/ekonomka/home-view.tsx", import.meta.url), "utf8");
+  assert.equal(source.includes('t("home.forecastMark")'), false);
+  assert.match(source, /data-budget-forecast=""/);
+  assert.match(source, /bg-primary-soft/);
+  assert.match(source, /t\("home.forecastRemain"\)/);
+  assert.match(source, /formatMoney\(snap\.forecastRemain, state\.settings\.currency\)/);
+  assert.equal(i18n.translate("ru", "home.forecastRemain"), "Прогнозный остаток");
+  assert.equal(i18n.translate("ru", "home.forecastMark").includes("—"), true);
+
+  let state = blank();
+  state = { ...state, settings: { ...state.settings, monthlyBudget: 1000, currency: "EUR" } };
+  const today = money.dayKey(new Date());
+  state = mutate.addPlannedSpend(state, {
+    title: "СТО",
+    amountMinor: 10500,
+    currency: "EUR",
+    dateKey: today,
+    categoryId: "transport",
+    autoDebit: false,
+  });
+  state = mutate.addToCart(state, {
+    customName: "Milk",
+    quantity: 1,
+    paidMinor: 250,
+    reason: "manual",
+    unit: "l",
+  });
+  const snap = analytics.budgetSnapshot(state, Date.now());
+  const totalMinor = money.toMinor(snap.total, "EUR");
+  const spentMinorNow = money.toMinor(snap.spent, "EUR");
+  const cartMinor = money.toMinor(snap.cart, "EUR");
+  const remainMinor = money.toMinor(snap.forecastRemain, "EUR");
+  const free = money.toMinor(snap.available, "EUR");
+  assert.equal(remainMinor, totalMinor - spentMinorNow - 10500);
+  assert.equal(free, remainMinor - cartMinor);
+  assert.notEqual(remainMinor, free);
+  assert.equal(Number.isInteger(remainMinor), true);
+});
+
+test("STO budget task binds to DE EUR and keeps minorDigits without a silent rate conversion", () => {
+  let state = seed.buildSeed({ region: "EU", country: "DE", currency: "EUR", onboarded: true, budget: 1000 });
+  state = { ...state, receipts: [], list: [], ledger: [], recurringPayments: [], recurringFacts: [], plannedSpends: [] };
+  assert.equal(state.settings.country, "DE");
+  assert.equal(state.settings.currency, "EUR");
+  const today = money.dayKey(new Date());
+  state = mutate.addPlannedSpend(state, {
+    title: "СТО",
+    amountMinor: 10500,
+    currency: "USD",
+    dateKey: today,
+    categoryId: "transport",
+    autoDebit: true,
+  });
+  assert.equal(state.plannedSpends[0].currency, "EUR");
+  assert.equal(state.plannedSpends[0].amountMinor, 10500);
+  assert.equal(money.minorDigits(state.settings.currency), 2);
+  assert.equal(planned.plannedSpendWindowMinor(state, new Date(), new Date(), "EUR").plan, 10500);
+
+  const imported = upgrade.upgradeState({
+    ...state,
+    plannedSpends: [{ ...state.plannedSpends[0], currency: "USD", amountMinor: 10500 }],
+  });
+  assert.equal(imported.settings.currency, "EUR");
+  assert.equal(imported.plannedSpends[0].currency, "EUR");
+  assert.equal(imported.plannedSpends[0].amountMinor, 10500);
+  assert.equal(money.convertMinor(10500, "USD", "EUR") === 10500, false);
+
+  state = mutate.updatePlannedSpend(imported, imported.plannedSpends[0].id, { amountMinor: 10500, title: "СТО" });
+  assert.equal(state.plannedSpends[0].currency, "EUR");
+  assert.equal(state.plannedSpends[0].amountMinor, 10500);
+
+  const due = new Date();
+  due.setDate(due.getDate() - 1);
+  state = mutate.updatePlannedSpend(state, state.plannedSpends[0].id, { dateKey: money.dayKey(due), autoDebit: true });
+  state = mutate.applyDueAutoDebits(state, Date.now());
+  assert.equal(state.plannedSpends[0].status, "paid");
+  assert.equal(state.plannedSpends[0].currency, "EUR");
+  assert.equal(state.plannedSpends[0].paidAmountMinor, 10500);
+  assert.equal(Number.isInteger(state.plannedSpends[0].paidAmountMinor), true);
+  assert.equal(money.toMinor(analytics.budgetSnapshot(state, Date.now()).spent, "EUR") >= 10500, true);
 });

@@ -38,12 +38,22 @@ function Frame({ lat, lng, radiusM }: { lat: number; lng: number; radiusM: numbe
   const map = useMap();
   useEffect(() => {
     const fit = () => {
-      map.invalidateSize();
+      map.invalidateSize({ animate: false });
       map.fitBounds(L.latLng(lat, lng).toBounds(radiusM), { padding: [28, 28], animate: false });
     };
     fit();
+    const frame = window.requestAnimationFrame(fit);
     const timer = window.setTimeout(fit, 80);
-    return () => window.clearTimeout(timer);
+    const later = window.setTimeout(fit, 240);
+    const node = map.getContainer();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
+    observer?.observe(node);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+      window.clearTimeout(later);
+      observer?.disconnect();
+    };
   }, [lat, lng, radiusM, map]);
   return null;
 }
@@ -280,8 +290,8 @@ export function RadiusMap({
     return <SchematicRadar lat={lat} lng={lng} radiusKm={radiusKm} pins={pins} selected={selected} onSelect={onSelect} onPick={onPick} />;
   }
   return (
-    <div className="radius-map relative h-80 overflow-hidden rounded-card border border-line">
-      <MapContainer center={[lat, lng]} zoom={13} scrollWheelZoom={false} style={{ height: "100%", width: "100%" }}>
+    <div className="radius-map relative overflow-hidden rounded-card border border-line" style={{ height: "20rem", minHeight: "20rem" }}>
+      <MapContainer center={[lat, lng]} zoom={13} scrollWheelZoom={false} style={{ height: "20rem", width: "100%" }}>
         <QuietAttribution />
         <Tiles language={language} onDown={() => setTilesDown(true)} />
         <Pick onPick={onPick} />

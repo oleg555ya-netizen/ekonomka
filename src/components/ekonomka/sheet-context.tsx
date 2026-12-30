@@ -26,7 +26,7 @@ export type Sheet =
   | { id: "money" }
   | { id: "bill"; date?: string }
   | { id: "day"; date: string }
-  | { id: "spend"; date: string }
+  | { id: "spend"; date: string; spendId?: string }
   | null;
 
 type OpenSheet = Exclude<Sheet, null>;

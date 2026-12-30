@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeftRight, CalendarClock, Camera, Keyboard, Landmark, ScanBarcode, ShoppingCart } from "lucide-react";
 import { toast } from "sonner";
-import { inferUnit } from "@/lib/ekonomka/amount";
+import { inferUnit, retargetMeasure } from "@/lib/ekonomka/amount";
 import { CURRENCIES } from "@/lib/ekonomka/catalog";
 import { useCart } from "@/lib/ekonomka/context";
 import { budgetSnapshot, listItemName, productLabel, suggestPrice } from "@/lib/ekonomka/analytics";
@@ -17,8 +17,10 @@ import {
   addToCart,
   checkout,
   updateListItem,
+  closePlannedSpendWithReceipt,
   commitPurchase,
   convertCurrency,
+  matchPlannedItem,
   productByBarcode,
   setBudget,
 } from "@/lib/ekonomka/mutate";
@@ -36,6 +38,8 @@ import { SpendPlanSheet } from "./spend-plan-sheet";
 import { SheetFrame, btnPrimary, btnSecondary, buzz, fieldClass, sheetPanel, toneClass } from "./ui";
 import { SubscriptionPanel } from "./subscription-panel";
 import { isPlannedReturn, matchQuickName } from "@/lib/ekonomka/quick-catalog";
+import { asStockUnit, measureOfUnit } from "@/lib/ekonomka/stock-unit";
+import { matchPlannedSpendForReceipt } from "@/lib/ekonomka/planned";
 import { detectCode, detectCodeFile, parseReceiptQr, type ScanHit } from "@/lib/ekonomka/coupon-scan";
 import { canUse, recordScan } from "@/lib/ekonomka/upgrade";
 import { LedgerSheet } from "./ledger-sheet";
@@ -54,6 +58,7 @@ type Line = {
   promo: boolean;
   barcode?: string;
   productId?: string;
+  unitTouched?: boolean;
 };
 
 function makeLine(seed?: Partial<Line>): Line {
@@ -90,7 +95,7 @@ export function Sheets() {
   if (sheet.id === "money") return <LedgerSheet />;
   if (sheet.id === "bill") return <RecurringSheet date={sheet.date} />;
   if (sheet.id === "day") return <DaySheet date={sheet.date} />;
-  if (sheet.id === "spend") return <SpendPlanSheet date={sheet.date} />;
+  if (sheet.id === "spend") return <SpendPlanSheet date={sheet.date} spendId={sheet.spendId} />;
   return <ProSheet />;
 }
 
@@ -177,9 +182,17 @@ function PlanSheet({ onClose }: { onClose: () => void }) {
         <QtyPill
           quantity={quantity}
           unit={unit}
+          categoryId={categoryId}
           onChange={(next) => {
+            if (next.unit !== unit) {
+              setUnitTouched(true);
+              const paid = price.trim() === "" ? null : parseDecimal(price);
+              const scaled = retargetMeasure({ quantity, unit, paidUnit: paid }, next.unit);
+              if (paid != null && scaled.paidUnit != null && Number.isFinite(scaled.paidUnit)) {
+                setPrice(String(scaled.paidUnit).replace(".", ","));
+              }
+            }
             setQuantity(next.quantity);
-            if (next.unit !== unit) setUnitTouched(true);
             setUnit(next.unit);
           }}
         />
@@ -200,6 +213,10 @@ function PurchaseSheet({ prefill }: { prefill?: PurchasePrefill }) {
     : prefill?.barcode
       ? productByBarcode(state, prefill.barcode)
       : undefined;
+  const planned = matched
+    ? matchPlannedItem(state.list, { productId: matched.id, catalogId: matched.catalogId, customName: matched.name })
+    : undefined;
+  const plannedUnit = asStockUnit(planned?.unit) ?? matched?.unit;
   const suggested = matched ? suggestPrice(state, matched.id) : { paid: 0, regular: null as number | null };
   const namedStore = prefill?.storeName
     ? state.stores.find((store) => store.name.trim().toLowerCase() === prefill.storeName!.trim().toLowerCase())
@@ -210,6 +227,7 @@ function PurchaseSheet({ prefill }: { prefill?: PurchasePrefill }) {
   const [currency, setCurrency] = useState<CurrencyCode>(state.settings.currency);
   const [rate, setRate] = useState("1");
   const [tax, setTax] = useState("0");
+  const [matchAsk, setMatchAsk] = useState<{ spendId: string; title: string } | null>(null);
   const [lines, setLines] = useState<Line[]>(() => {
     if (prefill?.lines?.length) {
       return prefill.lines.map((line) => makeLine({ name: line.name, quantity: line.quantity || "1", paid: line.paid, barcode: line.barcode }));
@@ -220,8 +238,8 @@ function PurchaseSheet({ prefill }: { prefill?: PurchasePrefill }) {
           ? {
               name: matched.name,
               categoryId: matched.categoryId,
-              unit: matched.unit,
-              measure: matched.measure,
+              unit: plannedUnit ?? matched.unit,
+              measure: plannedUnit ? measureOfUnit(plannedUnit) : matched.measure,
               volume: String(matched.unitVolume),
               paid: suggested.paid ? String(suggested.paid) : "",
               regular: suggested.regular ? String(suggested.regular) : "",
@@ -246,6 +264,7 @@ function PurchaseSheet({ prefill }: { prefill?: PurchasePrefill }) {
         categoryId: line.categoryId,
         quantity: Number(line.quantity.replace(",", ".")),
         unit: line.unit,
+        unitTouched: line.unitTouched,
         measure: line.measure,
         unitVolume: Number(line.volume.replace(",", ".")) || 1,
         paidUnit: parseDecimal(line.paid) ?? 0,
@@ -280,8 +299,13 @@ function PurchaseSheet({ prefill }: { prefill?: PurchasePrefill }) {
         });
         if (!hit) return line;
         used.add(hit.id);
+        const unit = line.unitTouched
+          ? (asStockUnit(line.unit) ?? asStockUnit(hit.unit) ?? line.unit)
+          : (asStockUnit(hit.unit) ?? asStockUnit(line.unit) ?? line.unit);
         return {
           ...line,
+          unit,
+          measure: measureOfUnit(unit),
           party: hit.party,
           categoryId: line.categoryId && line.categoryId !== "pantry" ? line.categoryId : hit.categoryId || line.categoryId,
         };
@@ -301,7 +325,82 @@ function PurchaseSheet({ prefill }: { prefill?: PurchasePrefill }) {
     });
     buzz();
     toast(t("sheet.savedPurchase"));
+    const draft = {
+      id: "draft",
+      storeId,
+      bankCardId: cardId || null,
+      purchasedAt: new Date(`${when}T12:00:00`).toISOString(),
+      currency,
+      baseCurrency: state.settings.currency,
+      exchangeRateToBase: fx,
+      taxAmount: parseDecimal(tax) ?? 0,
+      items: parsed.map((line, index) => ({
+        id: `draft-${index}`,
+        productId: line.productId ?? "",
+        quantity: line.quantity,
+        unitVolume: line.unitVolume,
+        regularUnit: line.regularUnit,
+        paidUnit: line.paidUnit,
+        saved: 0,
+        promo: line.promo,
+      })),
+    };
+    const match = matchPlannedSpendForReceipt(
+      {
+        ...state,
+        products: [
+          ...state.products,
+          ...parsed.filter((line) => line.name).map((line, index) => ({
+            id: line.productId || `draft-name-${index}`,
+            name: line.name,
+            normalizedName: normalizeName(line.name),
+            categoryId: line.categoryId || "pantry",
+            unit: line.unit,
+            measure: line.measure,
+            unitVolume: line.unitVolume,
+            tracked: false,
+            cycleBias: 0,
+            depletedAt: null,
+          })),
+        ],
+      },
+      {
+        ...draft,
+        items: draft.items.map((item, index) => ({
+          ...item,
+          productId: parsed[index]?.productId || `draft-name-${index}`,
+        })),
+      },
+    );
+    if (match) {
+      setMatchAsk({ spendId: match.id, title: match.title });
+      return;
+    }
     close();
+  }
+
+  if (matchAsk) {
+    return (
+      <SheetFrame title={t("sheet.newPurchase")} onClose={close}>
+        <div className="grid gap-3">
+          <p className="text-sm font-bold break-words">{t("home.receiptMatch", { name: matchAsk.title })}</p>
+          <button
+            type="button"
+            className={btnPrimary}
+            onClick={() => {
+              update((current) => {
+                const receipt = current.receipts.at(-1);
+                return receipt ? closePlannedSpendWithReceipt(current, matchAsk.spendId, receipt.id) : current;
+              });
+              close();
+            }}
+          >
+            {t("home.closeWithReceipt")}
+          </button>
+          <button type="button" className={btnSecondary} onClick={close}>{t("home.keepPlan")}</button>
+        </div>
+      </SheetFrame>
+    );
   }
 
   return (
@@ -374,16 +473,33 @@ function PurchaseSheet({ prefill }: { prefill?: PurchasePrefill }) {
               onBlur={(event) => {
                 const quick = matchQuickName(event.target.value);
                 if (!quick) return;
-                const measure: Measure = quick.unit === "kg" || quick.unit === "g" ? "mass" : quick.unit === "l" || quick.unit === "ml" ? "volume" : "count";
-                patch(setLines, line.key, { categoryId: catalogCategory(quick.categoryId), unit: quick.unit, measure });
+                const next: Partial<Line> = { categoryId: catalogCategory(quick.categoryId) };
+                if (!line.unitTouched) {
+                  next.unit = quick.unit;
+                  next.measure = measureOfUnit(quick.unit);
+                }
+                patch(setLines, line.key, next);
               }}
             />
             <QtyPill
               quantity={Number(line.quantity.replace(",", ".")) || 1}
               unit={line.unit}
+              categoryId={line.categoryId}
               onChange={(next) => {
-                const measure: Measure = next.unit === "kg" || next.unit === "g" || next.unit === "lb" || next.unit === "oz" ? "mass" : next.unit === "l" || next.unit === "ml" ? "volume" : "count";
-                patch(setLines, line.key, { quantity: String(next.quantity), unit: next.unit, measure });
+                const measure = measureOfUnit(next.unit);
+                const paid = parseDecimal(line.paid);
+                const regular = line.regular.trim() === "" ? null : parseDecimal(line.regular);
+                const scaled = next.unit === line.unit
+                  ? null
+                  : retargetMeasure({ quantity: Number(line.quantity.replace(",", ".")) || 1, unit: line.unit, paidUnit: paid, regularUnit: regular }, next.unit);
+                patch(setLines, line.key, {
+                  quantity: String(next.quantity),
+                  unit: next.unit,
+                  unitTouched: next.unit !== line.unit ? true : line.unitTouched,
+                  measure,
+                  ...(scaled?.converted && scaled.paidUnit != null ? { paid: String(scaled.paidUnit).replace(".", ",") } : {}),
+                  ...(scaled?.converted && scaled.regularUnit != null ? { regular: String(scaled.regularUnit).replace(".", ",") } : {}),
+                });
               }}
             />
             <div className="grid grid-cols-2 gap-2">

@@ -112,6 +112,8 @@ export function buildSeed(options: SeedOptions = {}): AppState {
     tracked: true,
     cycleBias: 1,
     depletedAt: null,
+    lowHiddenAt: null,
+    lowPostponedUntil: null,
   }));
   const receipts: Receipt[] = [];
   const list: AppState["list"] = [];

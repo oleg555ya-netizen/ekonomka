@@ -1,20 +1,22 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { Settings, CalendarDays, ChevronDown, ChevronRight } from "lucide-react";
+import { Settings, CalendarDays, Check, ChevronDown, ChevronRight } from "lucide-react";
 import { AccountChip } from "./account-chip";
 import { toast } from "sonner";
 import { budgetSnapshot, inPantry, isStockProduct, nearby, productLabel, storesOnMap, suggestPrice } from "@/lib/ekonomka/analytics";
 import { isInCart } from "@/lib/ekonomka/cart";
+import { runningLowItems, stockBudgetAlertCount } from "@/lib/ekonomka/running-low";
+import { stockDisplayUnit, stockFactUnit } from "@/lib/ekonomka/stock-unit";
 import { radarScopeOf, readRadarPool, visibleRadarOffers, type RadarOffer } from "@/lib/ekonomka/deal-cards";
 import { radiusMetersOf } from "@/lib/ekonomka/upgrade";
 import { useCart } from "@/lib/ekonomka/context";
 import { round2, toCents } from "@/lib/ekonomka/ids";
-import { acceptRollover, declineRollover } from "@/lib/ekonomka/mutate";
-import { convertMinor, dayKey, formatDate, formatMoney, formatNearbyDistance, formatRadius, fromMinor, prefersMetricDistance, startOfDay, toMinor } from "@/lib/ekonomka/money";
-import { plannedSpendWindowMinor } from "@/lib/ekonomka/planned";
+import { acceptRollover, applyDueAutoDebits, completePlannedSpendWithoutDebit, declineRollover, deletePlannedSpend, hideRunningLow, markPlannedSpendPaid, postponePlannedSpend, postponeRunningLow, removeProductFromCart, unmarkPlannedSpendPaid } from "@/lib/ekonomka/mutate";
+import { convertMinor, dayKey, formatDate, formatMoney, formatNearbyDistance, formatRadius, fromMinor, parseDayKey, prefersMetricDistance, startOfDay, toMinor } from "@/lib/ekonomka/money";
+import { plannedAmountMinor, plannedSpendWindowMinor, todayRadar } from "@/lib/ekonomka/planned";
 import { formatMinor, periodMandatoryMinor, reminderOccurrences, upcomingOccurrences } from "@/lib/ekonomka/recurring";
 import { forecastFor, purchasesOf } from "@/lib/ekonomka/predict";
-import { dealsCountText, getLanguage, useT } from "@/lib/ekonomka/i18n";
+import { countForm, dealsCountText, getLanguage, useT } from "@/lib/ekonomka/i18n";
 import { canUse } from "@/lib/ekonomka/upgrade";
 import { categoryForLine } from "@/lib/ekonomka/quick-catalog";
 import { areaKey, chainKey, nearestByChain } from "@/lib/ekonomka/catalog";
@@ -25,16 +27,28 @@ import { RecurringIcsButton, RecurringLine } from "./recurring-actions";
 import { Cash, StoreMark } from "./ui";
 import { useAddToCart } from "./use-add-to-cart";
 
-function soonOut(product: { depletedAt: string | null }, forecast: ReturnType<typeof forecastFor>) {
-  if (product.depletedAt) return false;
-  if (!forecast || forecast.coldStart || forecast.status === "insufficient" || forecast.status === "untracked") return false;
-  return forecast.status === "running_low";
-}
-
-function CartBox({ label, onAdd }: { label: string; onAdd: () => void }) {
+function CartBox({ label, planned, onToggle }: { label: string; planned: boolean; onToggle: () => void }) {
   return (
-    <button type="button" role="checkbox" aria-checked={false} aria-label={label} onClick={onAdd} className="grid size-11 shrink-0 place-items-center">
-      <span aria-hidden="true" className="size-6 rounded-md border-2 border-primary bg-card" />
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={planned}
+      aria-label={label}
+      data-low-check={planned ? "on" : "off"}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onToggle();
+      }}
+      className="relative z-10 grid size-11 shrink-0 place-items-center"
+    >
+      <span
+        aria-hidden="true"
+        className={`grid size-6 place-items-center rounded-md border-2 ${planned ? "border-primary bg-primary text-paper" : "border-primary bg-card text-transparent"}`}
+      >
+        <Check className="size-4" strokeWidth={3} />
+      </span>
     </button>
   );
 }
@@ -85,17 +99,23 @@ function Ribbon({
 
 function StockLine({
   item,
-  onAdd,
+  planned,
+  onToggle,
+  onHide,
+  onPostpone,
 }: {
-  item: { product: { id: string; unit: string; categoryId: string; name: string; catalogId?: string }; forecast: ReturnType<typeof forecastFor> };
-  onAdd: () => void;
+  item: { product: { id: string; unit: string; categoryId: string; name: string; catalogId?: string; depletedAt?: string | null }; forecast: ReturnType<typeof forecastFor> };
+  planned: boolean;
+  onToggle: () => void;
+  onHide: () => void;
+  onPostpone: () => void;
 }) {
   const { state } = useCart();
   const { open } = useSheet();
   const t = useT();
   const { product, forecast } = item;
   const last = purchasesOf(state, product.id).at(-1);
-  const unit = t(`unit.${product.unit}`);
+  const unit = t(`unit.${stockDisplayUnit(state, product)}`);
   const ratio = forecast?.ratio;
   const left = last && last.qty > 0 && Number.isFinite(ratio)
     ? round2(Math.max(0, last.qty * (1 - Math.min(Math.max(ratio ?? 0, 0), 1))))
@@ -104,18 +124,147 @@ function StockLine({
   const detail = left != null && left > 0 ? `${left} ${unit}` : when;
   const name = productLabel(product, t);
   return (
-    <li className="flex items-center gap-3 rounded-2xl border border-line bg-card px-3 py-2">
-      <div className="min-w-0 flex-1">
-        <p className="break-words font-bold">{name}</p>
-        <p className="break-words text-sm leading-snug text-muted">{detail}</p>
-        {product.categoryId === "pet" && !canUse(state, "petForecast") ? (
-          <button type="button" className="tap mt-1" onClick={() => open({ id: "pro" })}>
-            {t("pro.forecast")}
-          </button>
-        ) : null}
+    <li className="grid min-w-0 gap-2 rounded-2xl border border-line bg-card px-3 py-2">
+      <div className="flex min-w-0 items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="min-w-0 break-words font-bold">{name}</p>
+          <p className="min-w-0 break-words text-sm leading-snug text-muted">{detail}</p>
+          {planned ? <p className="min-w-0 break-words text-sm font-bold text-primary">{t(product.depletedAt || forecast?.status === "empty" ? "home.finishedInCart" : "home.lowInCart")}</p> : null}
+          {product.categoryId === "pet" && !canUse(state, "petForecast") ? (
+            <button type="button" className="tap mt-1" onClick={() => open({ id: "pro" })}>
+              {t("pro.forecast")}
+            </button>
+          ) : null}
+        </div>
+        <CartBox
+          label={planned ? t("home.unselectLow", { name }) : t("home.selectLow", { name })}
+          planned={planned}
+          onToggle={onToggle}
+        />
       </div>
-      <CartBox label={`${t("common.add")} ${name}`} onAdd={onAdd} />
+      <div className="grid min-w-0 grid-cols-2 gap-2">
+        <button type="button" className="inline-flex min-h-11 min-w-0 items-center justify-center rounded-full border border-primary bg-primary-soft px-2 text-center text-sm font-bold leading-tight text-ink" onClick={onHide}>
+          {t("home.hideLowHide")}
+        </button>
+        <button type="button" className="inline-flex min-h-11 min-w-0 items-center justify-center rounded-full border border-primary bg-paper px-2 text-center text-sm font-bold leading-tight text-ink" onClick={onPostpone}>
+          {t("home.hideLowPostpone")}
+        </button>
+      </div>
     </li>
+  );
+}
+
+function SpendRadarLine({
+  spend,
+  overdue,
+  onEdit,
+  onScan,
+}: {
+  spend: { id: string; title: string; amountMinor: number | null; currency: Parameters<typeof formatMoney>[1]; dateKey: string; status: string; autoDebited?: boolean; needsCheck?: boolean };
+  overdue: boolean;
+  onEdit: () => void;
+  onScan: () => void;
+}) {
+  const { state, update } = useCart();
+  const t = useT();
+  const [move, setMove] = useState(false);
+  const [nextDate, setNextDate] = useState(spend.dateKey);
+  const amount = plannedAmountMinor(spend as Parameters<typeof plannedAmountMinor>[0]);
+  const paid = spend.status === "paid";
+  const day = parseDayKey(spend.dateKey);
+  return (
+    <div className="grid min-w-0 gap-2 rounded-2xl border border-line bg-paper px-3 py-2">
+      <button type="button" className="flex min-w-0 items-baseline justify-between gap-3 text-left" onClick={onEdit}>
+        <span className="min-w-0">
+          <span className="block font-bold break-words">{spend.title}</span>
+          <span className={`block text-sm ${overdue ? "font-bold text-alert" : "text-muted"}`}>
+            {spend.needsCheck ? t("home.needsCheck") : paid ? t("bill.paid") : overdue ? t("home.overdueSpend") : day ? formatDate(day, state.settings.region) : spend.dateKey}
+          </span>
+        </span>
+        <span className="shrink-0 text-sm font-bold tabular-nums">
+          {amount == null ? t("home.amountUnset") : formatMoney(fromMinor(amount, state.settings.currency), state.settings.currency)}
+        </span>
+      </button>
+      {paid && spend.autoDebited ? (
+        <button
+          type="button"
+          className="inline-flex min-h-11 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink"
+          onClick={() => {
+            update((current) => unmarkPlannedSpendPaid(current, spend.id));
+            toast(t("home.autoDebitUndone"));
+          }}
+        >
+          {t("home.undoAutoDebit")}
+        </button>
+      ) : null}
+      {!paid ? (
+        <div className="grid grid-cols-2 gap-2">
+          {amount == null ? (
+            <button
+              type="button"
+              className="inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-3 text-sm font-bold text-paper"
+              onClick={onEdit}
+            >
+              {t("home.enterAmount")}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-3 text-sm font-bold text-paper"
+              onClick={() => {
+                update((current) => markPlannedSpendPaid(current, spend.id));
+                toast(t("cal.spendPaid"));
+              }}
+            >
+              {t("bill.markPaid")}
+            </button>
+          )}
+          <button type="button" className="inline-flex min-h-11 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink" onClick={onScan}>
+            {t("home.scanReceipt")}
+          </button>
+          {amount == null ? (
+            <button
+              type="button"
+              className="inline-flex min-h-11 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink"
+              onClick={() => {
+                update((current) => completePlannedSpendWithoutDebit(current, spend.id));
+                toast(t("home.doneNoDebit"));
+              }}
+            >
+              {t("home.markDone")}
+            </button>
+          ) : null}
+          <button type="button" className="inline-flex min-h-11 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink" onClick={() => setMove((value) => !value)}>
+            {t("bill.postponeShort")}
+          </button>
+          <button
+            type="button"
+            className="inline-flex min-h-11 items-center justify-center rounded-full border border-line bg-card px-3 text-sm font-bold text-ink"
+            onClick={() => {
+              update((current) => deletePlannedSpend(current, spend.id));
+              toast(t("home.spendDeleted"));
+            }}
+          >
+            {t("common.remove")}
+          </button>
+        </div>
+      ) : null}
+      {move && !paid ? (
+        <div className="grid gap-2">
+          <input className="h-11 rounded-full border border-line bg-card px-3 font-bold" type="date" value={nextDate} onChange={(event) => setNextDate(event.target.value)} />
+          <button
+            type="button"
+            className="inline-flex min-h-11 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink"
+            onClick={() => {
+              update((current) => postponePlannedSpend(current, spend.id, nextDate));
+              setMove(false);
+            }}
+          >
+            {t("bill.postponeShort")}
+          </button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -128,7 +277,7 @@ function periodLabel(span: 1 | 3 | 6 | 12 | "custom", daysTotal: number) {
 }
 
 export function HomeView() {
-  const { state, update } = useCart();
+  const { state, update, replace } = useCart();
   const addPlanned = useAddToCart();
   const { open } = useSheet();
   const t = useT();
@@ -141,25 +290,8 @@ export function HomeView() {
   const mandatory = periodMandatoryMinor(state, snap.start, snap.end, state.settings.currency, true);
   const plannedSpends = plannedSpendWindowMinor(state, snap.start, snap.end, state.settings.currency);
   const hasOwnStock = state.products.some((product) => inPantry(state, product) && isStockProduct(state, product));
-  const inCart = (product: { id: string; unit: string }) => isInCart(state, { productId: product.id, unit: product.unit }, true);
-  const watched = useMemo(
-    () =>
-      state.products
-        .filter((product) => inPantry(state, product) && isStockProduct(state, product))
-        .map((product) => ({ product, forecast: forecastFor(state, product.id, now) })),
-    [state, now],
-  );
-  const low = useMemo(
-    () =>
-      watched
-        .filter((item) => soonOut(item.product, item.forecast) && !inCart(item.product))
-        .sort((a, b) => (b.forecast?.ratio ?? 0) - (a.forecast?.ratio ?? 0)),
-    [watched, state],
-  );
-  const lowWaiting = useMemo(
-    () => watched.some((item) => soonOut(item.product, item.forecast) && inCart(item.product)),
-    [watched, state],
-  );
+  const inCart = (product: { id: string; unit: string; catalogId?: string; name: string }) => isInCart(state, { productId: product.id, unit: stockDisplayUnit(state, product) }, true, true);
+  const low = useMemo(() => runningLowItems(state, now), [state, now]);
   const [poolCards, setPoolCards] = useState(() => readRadarPool(state.settings.country));
   useEffect(() => {
     setPoolCards(readRadarPool(state.settings.country));
@@ -167,7 +299,7 @@ export function HomeView() {
   const radarScope = radarScopeOf(state);
   const poolOffers = useMemo(() => visibleRadarOffers(state, now, poolCards, radarScope), [state, now, poolCards, radarScope]);
   const openOffers = useMemo(
-    () => poolOffers.filter((offer) => !isInCart(state, { productId: offer.productId, storeId: offer.storeId, storeName: offer.storeName, unit: offer.unit })).sort((a, b) => a.promoCents - b.promoCents),
+    () => poolOffers.filter((offer) => !isInCart(state, { productId: offer.productId, storeId: offer.storeId, storeName: offer.storeName, unit: offer.unit }, false, true)).sort((a, b) => a.promoCents - b.promoCents),
     [poolOffers, state],
   );
   const deals = useMemo(() => openOffers.slice(0, 4), [openOffers]);
@@ -175,13 +307,12 @@ export function HomeView() {
     () =>
       hasOwnStock &&
       low.length === 0 &&
-      !lowWaiting &&
       state.products.some((product) => {
         if (!inPantry(state, product) || !isStockProduct(state, product) || product.depletedAt) return false;
         const forecast = forecastFor(state, product.id, now);
         return Boolean(forecast && (forecast.coldStart || forecast.status === "insufficient"));
       }),
-    [state, now, hasOwnStock, low.length, lowWaiting],
+    [state, now, hasOwnStock, low.length],
   );
   const radiusKm = radiusMetersOf(state.settings.radiusMeters) / 1000;
   const near = useMemo(() => {
@@ -194,17 +325,19 @@ export function HomeView() {
   const offersForStore = (store: { id: string; name: string }) =>
     openOffers.filter((offer) => offer.storeId === store.id || chainKey(offer.storeName) === chainKey(store.name));
   const dealCount = (store: { id: string; name: string }) => offersForStore(store).length;
-  const unsetCart = state.list.filter((item) => item.priceUnset && !item.leaveOut && !item.held).length;
-  const todayKey = dayKey(startOfDay(new Date(now)));
-  const overdueBills = upcoming.filter((row) => !row.paid && row.dueKey < todayKey);
-  const soonBills = upcoming.filter((row) => !row.paid && row.dueKey >= todayKey);
-  const variableBills = upcoming.filter((row) => !row.paid && row.payment.isVariableAmount);
-  const usedMinor = toCents(snap.spent, state.settings.currency) + toCents(snap.cart, state.settings.currency) + mandatory.due + plannedSpends.plan;
+  const stockAlert = stockBudgetAlertCount(state, now);
+  const radar = todayRadar(state, now, undefined, stockAlert);
+  const [radarOpen, setRadarOpen] = useState(false);
+  const dueMinor = mandatory.due + plannedSpends.plan;
+  const usedMinor = toCents(snap.spent, state.settings.currency) + toCents(snap.cart, state.settings.currency) + dueMinor;
+  useEffect(() => {
+    update((current) => applyDueAutoDebits(current, Date.now()));
+  }, []);
   const budgetPressure = snap.available < 0 || (toCents(snap.total, state.settings.currency) > 0 && usedMinor * 100 >= toCents(snap.total, state.settings.currency) * 85);
 
   function addProduct(productId: string) {
     const product = state.products.find((entry) => entry.id === productId);
-    if (!product || inCart(product)) return;
+    if (!product) return;
     const suggestion = suggestPrice(state, productId);
     const last = purchasesOf(state, productId).at(-1);
     const currency = state.settings.currency;
@@ -220,13 +353,13 @@ export function HomeView() {
       regularMinor,
       storeId: last?.storeId,
       reason: "prediction",
-      unit: product.unit,
+      unit: stockFactUnit(state, product),
       categoryId: categoryForLine({ productId, catalogId: product.catalogId }, product.categoryId),
     }, name ? t("list.filledOne", { name }) : t("home.added"));
   }
 
   function addDeal(offer: RadarOffer) {
-    if (isInCart(state, { productId: offer.productId, storeId: offer.storeId, storeName: offer.storeName, unit: offer.unit })) {
+    if (isInCart(state, { productId: offer.productId, storeId: offer.storeId, storeName: offer.storeName, unit: offer.unit }, false, true)) {
       toast(t("home.alreadyCart"));
       return;
     }
@@ -335,6 +468,13 @@ export function HomeView() {
             </span>
             <Meter amount={snap.cart} total={snap.total} currency={state.settings.currency} tone="accent" label={t("home.meterPct", { pct: meterPct(snap.cart, snap.total, state.settings.currency) })} />
           </Link>
+          <div className="min-h-11" data-budget-bills="">
+            <span className="flex items-baseline justify-between gap-3">
+              <span className="min-w-0 font-bold text-pretty text-muted">{t("home.freeBills")}</span>
+              <span className="shrink-0 font-sans font-bold tabular-nums">{formatMoney(formatMinor(dueMinor, state.settings.currency), state.settings.currency)}</span>
+            </span>
+            <Meter amount={formatMinor(dueMinor, state.settings.currency)} total={snap.total} currency={state.settings.currency} tone="primary" label={t("home.meterPct", { pct: meterPct(formatMinor(dueMinor, state.settings.currency), snap.total, state.settings.currency) })} />
+          </div>
         </div>
         <p className={`mt-3 flex flex-wrap items-baseline gap-x-1.5 text-sm leading-snug ${snap.available < 0 ? "text-alert" : ""}`}>
           <span>{t(snap.daysLeft === 1 ? "home.dayLeftShort" : "home.daysLeftShort", { count: snap.daysLeft })}</span>
@@ -342,24 +482,6 @@ export function HomeView() {
           <span>{t("home.dailyLimit", { amount: formatMoney(snap.daily, state.settings.currency) })}</span>
         </p>
         <ul className="mt-3 grid gap-1 text-sm">
-          <li className="flex items-baseline justify-between gap-3">
-            <span className="text-muted">{t("home.freeFact")}</span>
-            <span className="font-bold tabular-nums">{formatMoney(snap.spent, state.settings.currency)}</span>
-          </li>
-          <li className="flex items-baseline justify-between gap-3">
-            <span className="text-muted">{t("home.freeCart")}</span>
-            <span className="font-bold tabular-nums">{formatMoney(snap.cart, state.settings.currency)}</span>
-          </li>
-          <li className="flex items-baseline justify-between gap-3">
-            <span className="text-muted">{t("home.freeBills")}</span>
-            <span className="font-bold tabular-nums">{formatMoney(formatMinor(mandatory.due, state.settings.currency), state.settings.currency)}</span>
-          </li>
-          {plannedSpends.plan > 0 ? (
-            <li className="flex items-baseline justify-between gap-3">
-              <span className="text-muted">{t("home.freePlanned")}</span>
-              <span className="font-bold tabular-nums">{formatMoney(formatMinor(plannedSpends.plan, state.settings.currency), state.settings.currency)}</span>
-            </li>
-          ) : null}
           {snap.back > 0 ? (
             <li className="flex items-baseline justify-between gap-3">
               <span className="text-muted">{t("home.returnMoney")}</span>
@@ -371,7 +493,13 @@ export function HomeView() {
             <span className={`font-bold tabular-nums ${snap.available < 0 ? "text-alert" : "text-primary"}`}>{formatMoney(snap.available, state.settings.currency)}</span>
           </li>
         </ul>
-        {mandatory.due > 0 || plannedSpends.plan > 0 ? <p className="mt-2 text-sm text-muted">{t("home.forecastMark")}</p> : null}
+        <p className="mt-2 flex min-h-11 items-center justify-between gap-3 rounded-2xl bg-primary-soft px-3 py-2 text-sm" data-budget-forecast="">
+          <span className="flex min-w-0 items-center gap-2 font-bold text-primary">
+            <span className="size-2 shrink-0 rounded-full bg-primary" aria-hidden="true" />
+            <span className="min-w-0 break-words">{t("home.forecastRemain")}</span>
+          </span>
+          <span className="shrink-0 font-bold tabular-nums text-primary">{formatMoney(snap.forecastRemain, state.settings.currency)}</span>
+        </p>
         {budgetPressure ? (
           <p className={`mt-2 text-sm font-bold ${snap.available < 0 ? "text-alert" : "text-ink"}`}>
             {snap.available < 0 ? t("home.budgetOver") : t("home.budgetTight")}
@@ -402,32 +530,55 @@ export function HomeView() {
         </section>
       ) : null}
 
-      {overdueBills.length || soonBills.length || variableBills.length || unsetCart > 0 ? (
-        <section className="grid gap-2 rounded-card bg-card p-4 shadow-card">
+      <section className="grid min-w-0 gap-2 rounded-card bg-card p-4 shadow-card">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <h2 className="font-display text-2xl">{t("home.hintsTitle")}</h2>
-          {overdueBills.length ? (
-            <div className="grid gap-2">
-              <p className="text-sm font-bold text-alert">{t("home.hintOverdue", { count: overdueBills.length })}</p>
-              {overdueBills.slice(0, 3).map((row) => <RecurringLine key={`late-${row.payment.id}-${row.periodKey}`} row={row} />)}
-            </div>
-          ) : null}
-          {soonBills.length ? (
-            <div className="grid gap-2">
-              <p className="text-sm font-bold">{t("home.hintSoon", { count: soonBills.length })}</p>
-              {soonBills.slice(0, 3).map((row) => <RecurringLine key={`soon-${row.payment.id}-${row.periodKey}`} row={row} />)}
-            </div>
-          ) : null}
-          {variableBills.length ? <p className="text-sm font-bold text-muted">{t("home.hintVariable", { count: variableBills.length })}</p> : null}
-          {unsetCart > 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm font-bold">{t("home.hintNoPrice", { count: unsetCart })}</p>
-              <Link to="/list" className="inline-flex min-h-11 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink" onClick={() => setCartPane("list")}>
-                {t("home.openCart")}
-              </Link>
-            </div>
-          ) : null}
-        </section>
-      ) : null}
+          <button
+            type="button"
+            className="inline-flex min-h-11 max-w-full items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-center text-sm font-bold text-ink"
+            onClick={() => open({ id: "spend", date: dayKey(startOfDay(new Date(now))) })}
+          >
+            {t("home.planShort")}
+          </button>
+        </div>
+        {radar.cartBlocker > 0 ? (
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+            <p className="min-w-0 text-sm font-bold break-words">{t(`home.hintNoPrice.${countForm(radar.cartBlocker, getLanguage())}`, { count: radar.cartBlocker })}</p>
+            <Link to="/list" className="inline-flex min-h-11 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink" onClick={() => setCartPane("list")}>
+              {t("home.openCart")}
+            </Link>
+          </div>
+        ) : null}
+        {radar.clear ? <p className="text-sm text-muted">{t("home.radarClear")}</p> : null}
+        {(radarOpen ? todayRadar(state, now, 99, stockAlert).rows : radar.rows).map((item) =>
+          item.kind === "bill" ? (
+            <RecurringLine key={item.id} row={item.row} />
+          ) : (
+            <SpendRadarLine
+              key={item.id}
+              spend={item.spend}
+              overdue={item.overdue}
+              onEdit={() => open({ id: "spend", date: item.spend.dateKey, spendId: item.spend.id })}
+              onScan={() => open({ id: "purchase" })}
+            />
+          ),
+        )}
+        {radar.hidden > 0 && !radarOpen ? (
+          <button type="button" className="min-h-11 text-left text-sm font-bold text-primary" onClick={() => setRadarOpen(true)}>
+            {t("home.radarMore", { count: radar.hidden })}
+          </button>
+        ) : null}
+        {radar.stockAlert > 0 ? (
+          <Link
+            to="/list"
+            className="flex min-h-11 min-w-0 items-center justify-between gap-2 rounded-2xl border border-line bg-paper px-3 py-2"
+            onClick={() => setCartPane("stock")}
+          >
+            <span className="min-w-0 text-sm font-bold break-words">{t(`home.stockAlert.${countForm(radar.stockAlert, getLanguage())}`, { count: radar.stockAlert })}</span>
+            <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
+          </Link>
+        ) : null}
+      </section>
 
       {upcoming.length > 0 ? (
         <section className="grid gap-2 rounded-card bg-card p-4 shadow-card">
@@ -453,12 +604,41 @@ export function HomeView() {
         >
           {low.length === 0 ? (
             <p className="max-w-full text-sm leading-snug text-pretty text-muted">
-              {t(!hasOwnStock ? "home.emptyStock" : needsHistory ? "status.insufficient" : lowWaiting ? "home.lowInCart" : "home.nothingLow")}
+              {t(!hasOwnStock ? "home.emptyStock" : needsHistory ? "status.insufficient" : "home.nothingLow")}
             </p>
           ) : (
             <ul className="grid gap-2">
               {low.map((item) => (
-                <StockLine key={item.product.id} item={item} onAdd={() => addProduct(item.product.id)} />
+                <StockLine
+                  key={item.product.id}
+                  item={item}
+                  planned={inCart(item.product)}
+                  onToggle={() => {
+                    if (inCart(item.product)) {
+                      const before = state;
+                      update((current) => removeProductFromCart(current, item.product.id));
+                      toast(t("home.unselectLow", { name: productLabel(item.product, t) }), {
+                        action: { label: t("home.undo"), onClick: () => replace(before) },
+                      });
+                      return;
+                    }
+                    addProduct(item.product.id);
+                  }}
+                  onHide={() => {
+                    const before = state;
+                    update((current) => hideRunningLow(current, item.product.id));
+                    toast(t("home.hiddenLow"), {
+                      action: { label: t("home.undo"), onClick: () => replace(before) },
+                    });
+                  }}
+                  onPostpone={() => {
+                    const before = state;
+                    update((current) => postponeRunningLow(current, item.product.id));
+                    toast(t("home.postponedLow"), {
+                      action: { label: t("home.undo"), onClick: () => replace(before) },
+                    });
+                  }}
+                />
               ))}
             </ul>
           )}
@@ -580,12 +760,13 @@ function meterPct(amount: number, total: number, currency: Parameters<typeof toC
   return Math.min(100, Math.max(0, Math.round((amountMinor * 100) / totalMinor)));
 }
 
-function Meter({ amount, total, currency, tone, label }: { amount: number; total: number; currency: Parameters<typeof toCents>[1]; tone: "ink" | "accent"; label: string }) {
+function Meter({ amount, total, currency, tone, label }: { amount: number; total: number; currency: Parameters<typeof toCents>[1]; tone: "ink" | "accent" | "primary"; label: string }) {
   const width = meterPct(amount, total, currency);
+  const fill = tone === "ink" ? "bg-ink" : tone === "accent" ? "bg-accent" : "bg-primary";
   return (
     <span className="mt-1.5 grid gap-1">
       <span className="block h-2 overflow-hidden rounded-full bg-line" aria-hidden>
-        <span className={`block h-full rounded-full ${tone === "ink" ? "bg-ink" : "bg-accent"}`} style={{ width: `${width}%` }} />
+        <span className={`block h-full rounded-full ${fill}`} style={{ width: `${width}%` }} />
       </span>
       <span className="text-xs font-bold text-muted">{label}</span>
     </span>

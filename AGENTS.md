@@ -384,7 +384,9 @@ All amounts below are integer minor units for the active currency.
 
 - Every add-to-cart surface goes through **`addToCart`** (UI: `useAddToCart`). Presence checks go through **`isInCart`**.
 - Do not add a parallel matcher (`onShoppingList`, ad-hoc name compare, store-only compare) on Home, Запасы, product, deals, radar, ledger, or spend.
-- «В корзину» is shown for every empty or running-low stock item that is not already in the cart.
+- Every Stock card, including items already in the cart, shows one «В корзину» button of the same height. An in-cart badge stays visible, and adding again still goes through `addToCart` with the undo toast.
+- Home «Заканчивается» and Stock «Заканчивается» use the same `runningLowItems` selector, deduped by `itemKey`. Adding to the cart does not remove a row. The item leaves that list only after a restock receipt, a manual stock update above the critical level, or an explicit Hide/Postpone (with undo).
+- Quantity and measure use the shared `QtyPill` / `UnitPick` control. Changing a compatible unit converts quantity and unit price so the line total stays in whole minor units. A later add of the same product merges into that cart line instead of creating a second `itemKey`.
 
 ### Required report after a change
 
@@ -394,3 +396,11 @@ After any Ekonomka edit, list:
 2. **Нетронутые экраны** — the remaining main surfaces that were left as they were (Главная, Список/корзина, Запасы, Радар/скидки, Календарь/период, Платежи, Настройки/PRO, чеки/статистика).
 
 Do not claim a screen was checked if it was not opened. Do not leave temp files, `.env`, household dumps, git bundles, or backup archives in the branch.
+
+### Work cycle
+
+- Keep each block of edits on its own branch and in its own commit. Do not land unfinished work on `main`.
+- Before handing work back, run `npm run verify` (`typecheck`, `check:auth`, `test`, `build`) and require exit code 0.
+- Never commit archives, git bundles, `saves/` snapshots, `.env`, or other local dumps. Keep those outside the repo.
+- After every Ekonomka change, report **затронутые экраны** and **нетронутые экраны**.
+- After every new commit or push, regenerate the preview QR for the URL that is actually answering and check it against `git rev-parse --short HEAD`. Run `npm run qr`. The image stays in gitignored `.artifacts/latest-qr.png` and the URL plus ASCII code are printed. Do not commit the PNG, and do not invent a host, tunnel, or Pages URL. In CI the code points at `http://127.0.0.1:8080/` only after that server has answered.

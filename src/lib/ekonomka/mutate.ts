@@ -1,9 +1,10 @@
-import { combineQty, inferUnit, parseNamedAmount } from "./amount";
+import { combineQty, inferUnit, parseNamedAmount, retargetMeasure } from "./amount";
+import { stockIdentityKey } from "./running-low";
 import { catalogCategory } from "./categories";
 import { CATEGORY_SEEDS, FREE_BANK_LIMIT, FREE_LOYALTY_LIMIT, REGIONS, alignedPlace, chainKey, citiesFor, locateStores, placeFor, regionById, storesFor } from "./catalog";
 import { clamp, fromCents, lineCents, normalizeName, round2, toCents, uid } from "./ids";
 import { getLanguage, translate } from "./i18n";
-import { convertMinor, dayKey, fromMinor, parseDayKey, periodContaining, rateBetween, toMinor, type BudgetSpan } from "./money";
+import { convertMinor, dayKey, fromMinor, parseDayKey, periodContaining, rateBetween, receiptAmountToBase, toMinor, type BudgetSpan } from "./money";
 import { newRecurringPayment, sanitizeBillCategories, sanitizeRecurringPayment } from "./recurring";
 import { sanitizePlannedSpend } from "./planned";
 import type { PlannedSpend, RecurringFact, RecurringPayment } from "./types";
@@ -34,7 +35,8 @@ import { HIDEABLE_SPEND } from "./types";
 import { isPro, PRIVACY_VERSION, radiusMetersOf } from "./upgrade";
 import { lineSaved } from "./analytics";
 import { catalogCanonicalName, categoryForLine, categoryForNamedLine, isPlaceholderName, matchQuickName, quickByProductId, quickItem } from "./quick-catalog";
-import { isInCart, type CartRef } from "./cart";
+import { cartItemsMatching, isInCart, type CartRef } from "./cart";
+import { asStockUnit, measureOfUnit } from "./stock-unit";
 
 export function convertCurrency(state: AppState, next: CurrencyCode, chosen = false): AppState {
   const from = state.settings.currency;
@@ -73,7 +75,7 @@ export function convertCurrency(state: AppState, next: CurrencyCode, chosen = fa
     })),
     plannedSpends: (state.plannedSpends ?? []).map((row) => ({
       ...row,
-      amountMinor: convertMinor(row.amountMinor, row.currency, next),
+      amountMinor: row.amountMinor == null ? null : convertMinor(row.amountMinor, row.currency, next),
       paidAmountMinor: row.paidAmountMinor == null ? null : convertMinor(row.paidAmountMinor, row.currency, next),
       currency: next,
     })),
@@ -556,9 +558,11 @@ function touch(state: AppState): AppState {
 }
 
 function measureOf(unit: Unit): Measure {
-  if (unit === "kg" || unit === "g" || unit === "lb" || unit === "oz") return "mass";
-  if (unit === "l" || unit === "ml") return "volume";
-  return "count";
+  return measureOfUnit(unit);
+}
+
+function plannedUnit(item: ListItem, product?: Product, quickUnit?: Unit): Unit {
+  return asStockUnit(item.unit) ?? product?.unit ?? asStockUnit(quickUnit) ?? "pcs";
 }
 
 export function matchPlannedItem(
@@ -641,11 +645,25 @@ export function addToList(
     storeId: input.storeId,
     unit,
   };
-  const existing = input.asSeparate ? undefined : state.list.find((item) => !item.separate && isInCart({ ...state, list: [item] }, probe));
+  const existing = input.asSeparate ? undefined : state.list.find((item) => !item.separate && isInCart({ ...state, list: [item] }, probe, false, true));
   if (existing && input.skipIfPresent) return state;
   if (existing) {
-    const nextQty = combineQty(quantity, unit ?? existing.unit ?? "pcs", existing.unit ?? unit ?? "pcs");
-    const mergedQty = nextQty == null ? existing.quantity : Math.round((existing.quantity + nextQty) * 1000) / 1000;
+    const incomingUnit = unit ?? existing.unit ?? "pcs";
+    const keptUnit = existing.unit ?? incomingUnit;
+    const retargeted = retargetMeasure(
+      { quantity, unit: incomingUnit, paidUnit: input.paidUnit, regularUnit: input.regularUnit ?? null },
+      keptUnit,
+    );
+    const nextQty = retargeted.quantity;
+    const mergedQty = Math.round((existing.quantity + nextQty) * 1000) / 1000;
+    const mergedPaid = retargeted.converted ? (retargeted.paidUnit ?? input.paidUnit) : money(input.paidUnit);
+    const mergedRegular = input.regularUnit === undefined
+      ? undefined
+      : input.regularUnit == null
+        ? null
+        : retargeted.converted
+          ? retargeted.regularUnit
+          : money(input.regularUnit);
     return touch({
       ...state,
       list: state.list.map((item) =>
@@ -653,11 +671,11 @@ export function addToList(
           ? {
               ...item,
               quantity: Number.isFinite(mergedQty) && mergedQty > 0 ? mergedQty : item.quantity,
-              paidUnit: input.priceUnset ? item.paidUnit : money(input.paidUnit),
+              paidUnit: input.priceUnset ? item.paidUnit : mergedPaid,
               priceUnset: input.priceUnset ? item.priceUnset : false,
-              regularUnit: input.regularUnit === undefined ? item.regularUnit : input.regularUnit == null ? null : money(input.regularUnit),
+              regularUnit: mergedRegular === undefined ? item.regularUnit : mergedRegular,
               targetStoreId: input.storeId ?? item.targetStoreId,
-              unit: item.unit ?? unit,
+              unit: keptUnit,
               categoryId: categoryId ?? item.categoryId,
               categoryLabel: input.categoryLabel ?? item.categoryLabel,
               catalogId: catalogId ?? item.catalogId,
@@ -721,8 +739,7 @@ function wholeMinor(value: number | null | undefined) {
 }
 
 function asUnit(value?: string): Unit | undefined {
-  if (value === "pcs" || value === "pack" || value === "kg" || value === "g" || value === "l" || value === "ml" || value === "oz" || value === "lb") return value;
-  return undefined;
+  return asStockUnit(value);
 }
 
 /** Adds or merges a planned line. Prices enter as whole minor units. */
@@ -791,7 +808,27 @@ export function addDealToCart(
 export function updateListItem(state: AppState, id: string, patch: Partial<ListItem>): AppState {
   return touch({
     ...state,
-    list: state.list.map((item) => (item.id === id ? { ...item, ...patch, id: item.id } : item)),
+    list: state.list.map((item) => {
+      if (item.id !== id) return item;
+      const nextUnit = patch.unit ?? item.unit;
+      if (patch.unit && item.unit && patch.unit !== item.unit) {
+        const converted = retargetMeasure(
+          { quantity: item.quantity, unit: item.unit, paidUnit: item.paidUnit, regularUnit: item.regularUnit },
+          patch.unit,
+        );
+        const quantity = patch.quantity != null && patch.quantity !== item.quantity ? patch.quantity : converted.quantity;
+        return {
+          ...item,
+          ...patch,
+          id: item.id,
+          unit: nextUnit,
+          quantity: Number.isFinite(quantity) && quantity > 0 ? quantity : converted.quantity,
+          paidUnit: patch.paidUnit ?? converted.paidUnit ?? item.paidUnit,
+          regularUnit: patch.regularUnit === undefined ? converted.regularUnit : patch.regularUnit,
+        };
+      }
+      return { ...item, ...patch, id: item.id };
+    }),
   });
 }
 
@@ -853,6 +890,8 @@ function ensureProduct(
     tracked: true,
     cycleBias: 1,
     depletedAt: null,
+    lowHiddenAt: null,
+    lowPostponedUntil: null,
     catalogId: input.catalogId,
   };
   return { state: { ...state, products: [...state.products, product] }, product };
@@ -863,8 +902,11 @@ function restockProduct(product: Product, line: PurchaseLine): Product {
     ...product,
     tracked: true,
     depletedAt: null,
+    lowHiddenAt: null,
+    lowPostponedUntil: null,
+    stockRemoved: false,
     unit: line.unit || product.unit,
-    measure: line.measure || product.measure,
+    measure: measureOf(line.unit || product.unit),
     categoryId: line.categoryId || product.categoryId,
     unitVolume: line.unitVolume > 0 ? line.unitVolume : product.unitVolume || 1,
     catalogId: product.catalogId || line.catalogId,
@@ -877,8 +919,7 @@ function resolvePurchaseLine(line: PurchaseLine, currency: CurrencyCode): Purcha
   const quick = (line.catalogId ? quickItem(line.catalogId) : undefined) ?? named;
   const productId = line.productId || quick?.productId;
   const catalogId = quick?.id ?? line.catalogId;
-  const adoptCatalog = Boolean(named && line.unit === "pcs" && (line.categoryId === "pantry" || !line.categoryId) && (named.unit !== "pcs" || named.categoryId !== "pantry"));
-  const unit = adoptCatalog && named ? named.unit : line.unit || quick?.unit || "pcs";
+  const unit = asStockUnit(line.unit) ?? asStockUnit(quick?.unit) ?? "pcs";
   const paid = Number.isFinite(line.paidUnit) ? fromCents(toCents(Math.max(0, line.paidUnit), currency), currency) : 0;
   const name = line.name.trim() || (quick ? catalogCanonicalName(quick.id) : "");
   return {
@@ -936,6 +977,7 @@ export function commitPurchase(
       id: uid("ri"),
       productId: created.product.id,
       quantity: line.quantity,
+      unit: line.unit,
       unitVolume: line.unitVolume,
       regularUnit: line.promo ? (line.regularUnit ?? line.paidUnit) : line.regularUnit,
       paidUnit: line.paidUnit,
@@ -992,7 +1034,7 @@ export function buyPlannedItem(state: AppState, id: string): AppState {
   const quick = item.catalogId ? quickItem(item.catalogId) : undefined;
   const productId = item.productId ?? quick?.productId;
   const product = productId ? state.products.find((entry) => entry.id === productId) : undefined;
-  const unit = item.unit ?? quick?.unit ?? product?.unit ?? "pcs";
+  const unit = plannedUnit(item, product, quick?.unit);
   const quantity = Number.isFinite(item.quantity) ? round2(item.quantity) : 0;
   if (!(quantity > 0)) return state;
   const paid = item.priceUnset || !Number.isFinite(item.paidUnit) ? 0 : round2(Math.max(0, item.paidUnit));
@@ -1054,7 +1096,7 @@ export function checkout(
     const quick = item.catalogId ? quickItem(item.catalogId) : undefined;
     const productId = item.productId ?? quick?.productId;
     const product = productId ? state.products.find((entry) => entry.id === productId) : undefined;
-    const unit = item.unit ?? quick?.unit ?? product?.unit ?? "pcs";
+    const unit = plannedUnit(item, product, quick?.unit);
     const paid = item.priceUnset || !Number.isFinite(item.paidUnit) ? 0 : round2(Math.max(0, item.paidUnit));
     const line: PurchaseLine = {
       name: item.catalogId ? catalogCanonicalName(item.catalogId) : (product?.name ?? item.customName?.trim() ?? ""),
@@ -1148,7 +1190,7 @@ export function payCheckedCart(state: AppState): AppState {
     const quick = item.catalogId ? quickItem(item.catalogId) : undefined;
     const productId = item.productId ?? quick?.productId;
     const product = productId ? state.products.find((entry) => entry.id === productId) : undefined;
-    const unit = item.unit ?? quick?.unit ?? product?.unit ?? "pcs";
+    const unit = plannedUnit(item, product, quick?.unit);
     const paid = majorUnit(item.paidUnit, currency);
     const regular = item.regularUnit != null && Number.isFinite(item.regularUnit) ? majorUnit(item.regularUnit, currency) : null;
     const name = item.catalogId ? catalogCanonicalName(item.catalogId) : (product?.name ?? item.customName?.trim() ?? "");
@@ -1223,10 +1265,55 @@ export function markPlenty(state: AppState, productId: string): AppState {
     ...state,
     products: state.products.map((product) =>
       product.id === productId
-        ? { ...product, tracked: true, depletedAt: null, cycleBias: clamp(product.cycleBias * 1.25, 0.4, 2.5) }
+        ? { ...product, tracked: true, depletedAt: null, lowHiddenAt: null, lowPostponedUntil: null, cycleBias: clamp(product.cycleBias * 1.25, 0.4, 2.5) }
         : product,
     ),
   };
+}
+
+export function hideRunningLow(state: AppState, productId: string, now = Date.now()): AppState {
+  return {
+    ...state,
+    products: state.products.map((product) =>
+      product.id === productId ? { ...product, lowHiddenAt: new Date(now).toISOString() } : product,
+    ),
+  };
+}
+
+const LOW_POSTPONE_MS = 3 * 24 * 60 * 60 * 1000;
+
+/** Hides the running-low reminder until later. Receipts, fact, and free money stay unchanged. */
+export function postponeRunningLow(state: AppState, productId: string, now = Date.now(), ms = LOW_POSTPONE_MS): AppState {
+  const until = new Date(now + Math.max(ms, 0)).toISOString();
+  return {
+    ...state,
+    products: state.products.map((product) =>
+      product.id === productId ? { ...product, lowPostponedUntil: until } : product,
+    ),
+  };
+}
+
+/** Removes planned cart lines for this product. Receipts and fact stay unchanged. */
+export function removeProductFromCart(state: AppState, productId: string): AppState {
+  const product = state.products.find((entry) => entry.id === productId);
+  if (!product) return state;
+  const matches = cartItemsMatching(state, { productId: product.id, catalogId: product.catalogId, customName: product.name }, true, true);
+  if (!matches.length) return state;
+  const ids = new Set(matches.map((item) => item.id));
+  return touch({ ...state, list: state.list.filter((item) => !ids.has(item.id)) });
+}
+
+/** Drops the stock card and any duplicate with the same itemKey. Receipts and totals stay. */
+export function removeStockProduct(state: AppState, productId: string): AppState {
+  const product = state.products.find((entry) => entry.id === productId);
+  if (!product || product.stockRemoved) return state;
+  const key = stockIdentityKey(state, product);
+  return touch({
+    ...state,
+    products: state.products.map((entry) =>
+      entry.id === productId || stockIdentityKey(state, entry) === key ? { ...entry, stockRemoved: true } : entry,
+    ),
+  });
 }
 
 export function setTracked(state: AppState, productId: string, tracked: boolean): AppState {
@@ -1553,26 +1640,132 @@ export function rescheduleRecurring(state: AppState, paymentId: string, periodKe
   };
 }
 
-export function addPlannedSpend(state: AppState, input: Omit<PlannedSpend, "id" | "createdAt" | "status" | "paidAmountMinor" | "paidAt">): AppState {
+export function addPlannedSpend(
+  state: AppState,
+  input: Omit<PlannedSpend, "id" | "createdAt" | "status" | "paidAmountMinor" | "paidAt" | "autoDebited" | "needsCheck" | "receiptId">,
+): AppState {
   const spend = sanitizePlannedSpend(
     { ...input, id: uid("plan"), status: "planned", paidAmountMinor: null, paidAt: null, createdAt: new Date().toISOString() },
     state.settings.currency,
   );
-  if (!spend || spend.amountMinor <= 0) return state;
+  if (!spend) return state;
   return { ...state, plannedSpends: [...(state.plannedSpends ?? []), spend] };
 }
 
-export function markPlannedSpendPaid(state: AppState, spendId: string, amountMinor?: number): AppState {
+export function updatePlannedSpend(
+  state: AppState,
+  spendId: string,
+  patch: Partial<Pick<PlannedSpend, "title" | "amountMinor" | "dateKey" | "categoryId" | "autoDebit">>,
+): AppState {
+  const row = (state.plannedSpends ?? []).find((item) => item.id === spendId);
+  if (!row || row.status === "paid") return state;
+  const next = sanitizePlannedSpend({ ...row, ...patch, currency: state.settings.currency }, state.settings.currency);
+  if (!next) return state;
+  return {
+    ...state,
+    plannedSpends: state.plannedSpends.map((item) => (item.id === spendId ? next : item)),
+  };
+}
+
+export function deletePlannedSpend(state: AppState, spendId: string): AppState {
+  const rows = state.plannedSpends ?? [];
+  if (!rows.some((item) => item.id === spendId)) return state;
+  return { ...state, plannedSpends: rows.filter((item) => item.id !== spendId) };
+}
+
+export function postponePlannedSpend(state: AppState, spendId: string, dateKey: string): AppState {
+  return updatePlannedSpend(state, spendId, { dateKey });
+}
+
+export function completePlannedSpendWithoutDebit(state: AppState, spendId: string): AppState {
+  const row = (state.plannedSpends ?? []).find((item) => item.id === spendId);
+  if (!row || row.status === "paid") return state;
+  if (row.amountMinor != null && row.amountMinor > 0) return state;
+  return {
+    ...state,
+    plannedSpends: state.plannedSpends.map((item) =>
+      item.id === spendId
+        ? {
+            ...item,
+            status: "paid",
+            paidAmountMinor: null,
+            paidAt: new Date().toISOString(),
+            autoDebited: false,
+            needsCheck: false,
+            receiptId: null,
+          }
+        : item,
+    ),
+  };
+}
+
+export function markPlannedSpendPaid(state: AppState, spendId: string, amountMinor?: number, receiptId?: string | null): AppState {
   const row = (state.plannedSpends ?? []).find((item) => item.id === spendId);
   if (!row || row.status === "paid") return state;
   const minor = amountMinor == null ? row.amountMinor : Math.max(0, Math.round(amountMinor));
+  if (minor == null || !Number.isFinite(minor) || minor <= 0) return state;
+  return {
+    ...state,
+    plannedSpends: state.plannedSpends.map((item) =>
+      item.id === spendId
+        ? {
+            ...item,
+            status: "paid",
+            paidAmountMinor: minor,
+            paidAt: new Date().toISOString(),
+            autoDebited: false,
+            needsCheck: false,
+            receiptId: receiptId ?? null,
+          }
+        : item,
+    ),
+  };
+}
+
+export function closePlannedSpendWithReceipt(state: AppState, spendId: string, receiptId: string): AppState {
+  const row = (state.plannedSpends ?? []).find((item) => item.id === spendId);
+  const receipt = state.receipts.find((item) => item.id === receiptId);
+  if (!row || !receipt) return state;
+  if (row.status === "paid" && row.receiptId === receiptId) return state;
+  if (row.status === "paid") return state;
+  const minor = toMinor(receiptAmountToBase(receipt.items.reduce((sum, item) => sum + item.paidUnit * item.quantity, 0) + receipt.taxAmount, receipt, row.currency), row.currency);
   if (!Number.isFinite(minor) || minor <= 0) return state;
   return {
     ...state,
     plannedSpends: state.plannedSpends.map((item) =>
-      item.id === spendId ? { ...item, status: "paid", paidAmountMinor: minor, paidAt: new Date().toISOString() } : item,
+      item.id === spendId
+        ? {
+            ...item,
+            status: "paid",
+            paidAmountMinor: minor,
+            paidAt: new Date().toISOString(),
+            autoDebited: false,
+            needsCheck: false,
+            receiptId,
+          }
+        : item,
     ),
   };
+}
+
+export function applyDueAutoDebits(state: AppState, now = Date.now()): AppState {
+  const today = dayKey(new Date(now));
+  let changed = false;
+  const plannedSpends = (state.plannedSpends ?? []).map((row) => {
+    if (row.status === "paid" || !row.autoDebit || row.amountMinor == null || row.amountMinor <= 0 || row.dateKey > today) return row;
+    changed = true;
+    return {
+      ...row,
+      currency: state.settings.currency,
+      status: "paid" as const,
+      paidAmountMinor: row.amountMinor,
+      paidAt: new Date(now).toISOString(),
+      autoDebited: true,
+      needsCheck: false,
+      receiptId: null,
+    };
+  });
+  return changed ? { ...state, plannedSpends } : state;
 }
 
 export function unmarkPlannedSpendPaid(state: AppState, spendId: string): AppState {
@@ -1581,7 +1774,9 @@ export function unmarkPlannedSpendPaid(state: AppState, spendId: string): AppSta
   return {
     ...state,
     plannedSpends: state.plannedSpends.map((item) =>
-      item.id === spendId ? { ...item, status: "planned", paidAmountMinor: null, paidAt: null } : item,
+      item.id === spendId
+        ? { ...item, status: "planned", paidAmountMinor: null, paidAt: null, autoDebited: false, needsCheck: Boolean(row.autoDebited), receiptId: null }
+        : item,
     ),
   };
 }

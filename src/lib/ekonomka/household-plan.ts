@@ -2,8 +2,9 @@ import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
 import { fromCents, toCents } from "./ids";
 import type { CurrencyCode, ListItem, ListParty, ListReason, ListStop, Unit } from "./types";
+import { UNIT_SET } from "./units";
 
-const UNITS = new Set<Unit>(["pcs", "pack", "kg", "g", "l", "ml", "oz", "lb"]);
+const UNITS = UNIT_SET;
 const PARTIES = new Set<ListParty>(["home", "wife", "mom"]);
 const STOPS = new Set<ListStop>(["shop", "fuel", "barber", "cafe", "other"]);
 const REASONS = new Set<ListReason>(["manual", "prediction", "discount"]);

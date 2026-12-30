@@ -88,7 +88,7 @@ export function CatalogSheet({
                       <span className="w-7 text-center text-lg font-bold text-primary">+</span>
                     )}
                   </button>
-                  <UnitSwitch value={unit} onChange={(next) => setPicked((current) => ({ ...current, [item.id]: next }))} />
+                  <UnitSwitch value={unit} categoryId={item.categoryId} onChange={(next) => setPicked((current) => ({ ...current, [item.id]: next }))} />
                 </li>
               );
             })}

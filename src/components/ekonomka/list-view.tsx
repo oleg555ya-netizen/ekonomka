@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { Check, ListPlus, Mic, ShoppingCart, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { lineSaved, listItemName, plannedCartCents, suggestPrice } from "@/lib/ekonomka/analytics";
-import { inferUnit, parseNamedAmount, splitSpokenItems } from "@/lib/ekonomka/amount";
+import { inferUnit, parseNamedAmount, retargetMeasure, splitSpokenItems } from "@/lib/ekonomka/amount";
 import { catalogCategory } from "@/lib/ekonomka/categories";
 import { useCart } from "@/lib/ekonomka/context";
 import { fromCents, lineCents, toCents } from "@/lib/ekonomka/ids";
@@ -459,6 +459,7 @@ export function ListView() {
                           <QtyPill
                             quantity={item.quantity}
                             unit={lineUnit}
+                            categoryId={item.categoryId}
                             onChange={(next) => update((current) => updateListItem(current, item.id, next))}
                           />
                         )}
@@ -545,7 +546,19 @@ export function ListView() {
                       <QtyPill
                         quantity={row.quantity}
                         unit={row.unit}
-                        onChange={(next) => setDrafts((current) => current.map((item) => (item.key === row.key ? { ...item, ...next } : item)))}
+                        categoryId={row.categoryId}
+                        onChange={(next) => setDrafts((current) => current.map((item) => {
+                          if (item.key !== row.key) return item;
+                          if (next.unit === item.unit) return { ...item, ...next };
+                          const scaled = retargetMeasure({ quantity: item.quantity, unit: item.unit, paidUnit: item.paidUnit, regularUnit: item.regularUnit }, next.unit);
+                          return {
+                            ...item,
+                            quantity: next.quantity,
+                            unit: next.unit,
+                            paidUnit: scaled.paidUnit ?? item.paidUnit,
+                            regularUnit: scaled.regularUnit,
+                          };
+                        }))}
                       />
                     </li>
                   ))}

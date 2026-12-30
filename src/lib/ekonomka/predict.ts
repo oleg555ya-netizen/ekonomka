@@ -28,6 +28,7 @@ export function purchasesOf(state: AppState, productId: string): PurchasePoint[]
       points.push({
         at: new Date(receipt.purchasedAt).getTime(),
         qty: item.quantity,
+        unit: item.unit,
         paidUnit: item.paidUnit,
         regularUnit: item.regularUnit,
         storeId: receipt.storeId,

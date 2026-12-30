@@ -14,7 +14,7 @@ import { convertMinor, formatRadius, prefersMetricDistance } from "@/lib/ekonomk
 import { getLanguage, localizeCity, useT } from "@/lib/ekonomka/i18n";
 import { setDealsView, takeRadarArm } from "@/lib/ekonomka/nav";
 import { radiusMetersOf } from "@/lib/ekonomka/upgrade";
-import { catalogPlaceCategory, loadMapPlaces, mergeRadarPlaces, RADAR_PLACE_CATS, type RadarPlace, type RadarPlaceCat } from "@/lib/ekonomka/radar-places";
+import { catalogPlaceCategory, loadMapPlaces, mergeRadarPlaces, radarMapPoint, RADAR_PLACE_CATS, type RadarPlace, type RadarPlaceCat } from "@/lib/ekonomka/radar-places";
 import type { Tone, Unit } from "@/lib/ekonomka/types";
 import { openStoreRoute, RadarStores } from "./radar-stores";
 import { SchematicRadar } from "./schematic-radar";
@@ -129,6 +129,10 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
   const center = useMemo(() => mapCenter(state), [state]);
   const shownCity = center.city ? localizeCity(center.city, getLanguage()) : "";
   const shownPostal = (state.settings.postalCode || citiesFor(state.settings.country).find((city) => city.city === center.city)?.postal || "").trim();
+  const mapPoint = useMemo(
+    () => radarMapPoint(state.settings.country, center.city || shownCity, shownPostal, center.lat, center.lng),
+    [state.settings.country, center.city, center.lat, center.lng, shownCity, shownPostal],
+  );
   const [cityDraft, setCityDraft] = useState(shownCity);
   const [postalDraft, setPostalDraft] = useState(shownPostal);
   const alive = useRef(true);
@@ -155,15 +159,15 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
   }, [state.settings.radiusMeters, update]);
   useEffect(() => {
     if (scope !== "all") return;
-    if (!Number.isFinite(center.lat) || !Number.isFinite(center.lng)) return;
+    if (!mapPoint) return;
     let stop = false;
-    void loadMapPlaces(center.lat, center.lng, radiusKm).then((places) => {
+    void loadMapPlaces(mapPoint.lat, mapPoint.lng, radiusKm).then((places) => {
       if (!stop) setMapPlaces(places);
     });
     return () => {
       stop = true;
     };
-  }, [scope, center.lat, center.lng, radiusKm]);
+  }, [scope, mapPoint, radiusKm]);
   useEffect(() => {
     if (placeOpen) cityRef.current?.focus();
   }, [placeOpen]);
@@ -180,7 +184,7 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
   }, [state.settings.country]);
 
   function addDeal(productId: string, storeId: string | undefined, paidMinor: number, regularMinor: number | null, storeName = "", unit = "") {
-    if (isInCart(state, { productId, storeId, storeName, unit })) {
+    if (isInCart(state, { productId, storeId, storeName, unit }, false, true)) {
       toast(t("deals.inCart"));
       return;
     }
@@ -378,15 +382,15 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
         <button type="button" className={`${scope === "mine" ? chipOn : chipOff} h-full min-h-14 w-full px-2 text-sm! whitespace-normal`} aria-expanded={mapOpen && scope === "mine"} onClick={() => { setScope("mine"); setPlaceCat("all"); syncShownPlace(); setPlaceOpen(false); setDealsView("map"); setMapOpen(true); }}>
           {t("deals.locations")}
         </button>
-        <button type="button" className={`${scope === "all" ? chipOn : chipOff} h-full min-h-14 w-full px-2 text-sm! whitespace-normal`} aria-expanded={mapOpen && scope === "all"} onClick={() => { setScope("all"); syncShownPlace(); setPlaceOpen(false); setDealsView(mapOpen ? "map" : "list"); }}>
+        <button type="button" className={`${scope === "all" ? chipOn : chipOff} h-full min-h-14 w-full px-2 text-sm! whitespace-normal`} aria-expanded={mapOpen && scope === "all"} onClick={() => { setScope("all"); syncShownPlace(); setPlaceOpen(false); setDealsView("map"); setMapOpen(true); }}>
           {t("deals.allNearby")}
         </button>
       </div>
       {scope === "all" ? (
-        <div className="flex flex-wrap gap-1">
-          <button type="button" className={`${placeCat === "all" ? chipOn : chipOff} min-h-11 px-3 text-sm`} onClick={() => setPlaceCat("all")}>{t("common.all")}</button>
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" className={`${placeCat === "all" ? chipOn : chipOff} h-11 w-full min-w-0 px-2 text-sm leading-snug whitespace-normal break-words`} onClick={() => setPlaceCat("all")}>{t("common.all")}</button>
           {RADAR_PLACE_CATS.map((cat) => (
-            <button key={cat} type="button" className={`${placeCat === cat ? chipOn : chipOff} min-h-11 px-3 text-sm`} onClick={() => setPlaceCat(cat)}>{t(`deals.place.${cat}`)}</button>
+            <button key={cat} type="button" className={`${placeCat === cat ? chipOn : chipOff} h-11 w-full min-w-0 px-2 text-sm leading-snug whitespace-normal break-words`} onClick={() => setPlaceCat(cat)}>{t(`deals.place.${cat}`)}</button>
           ))}
         </div>
       ) : null}
@@ -394,7 +398,7 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
         <span className="break-words">{t("deals.radius", { distance: radiusLabel })}</span>
         <select
           aria-label={t("set.distance")}
-          className="h-11 w-fit max-w-full rounded-full border border-line bg-card px-3 text-sm font-bold"
+          className="h-11 w-fit max-w-full whitespace-nowrap rounded-full border border-line bg-card px-3 text-sm font-bold"
           value={distanceUnit}
           onChange={(event) => update((current) => setDistanceUnit(current, event.target.value as typeof state.settings.distanceUnit))}
         >
@@ -412,14 +416,14 @@ export function DealsView({ embedded = false }: { embedded?: boolean }) {
           style={{ accentColor: "var(--color-primary)" }}
         />
       </label>
-      {mapOpen && Number.isFinite(center.lat) && Number.isFinite(center.lng) ? (
+      {mapOpen && mapPoint ? (
         <div className="relative">
           <button type="button" className="absolute right-2 top-2 grid size-11 place-items-center rounded-full border border-line bg-card text-2xl leading-none text-ink shadow-card" style={{ zIndex: 1001 }} aria-label={t("common.close")} onClick={() => { setMapOpen(false); setDealsView("list"); setMapDown(false); }}>
             ×
           </button>
           <LiveRadiusMap
-            lat={center.lat}
-            lng={center.lng}
+            lat={mapPoint.lat}
+            lng={mapPoint.lng}
             radiusKm={radiusKm}
             language={getLanguage()}
             pins={pins.flatMap((pin) => {
