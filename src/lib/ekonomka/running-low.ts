@@ -1,6 +1,7 @@
 import { isStockProduct, inPantry } from "./analytics";
 import { itemKey } from "./cart";
 import { forecastFor, purchasesOf } from "./predict";
+import { stockFactUnit } from "./stock-unit";
 import type { AppState, Forecast, Product } from "./types";
 
 export function lastPurchaseAt(state: AppState, productId: string) {
@@ -27,7 +28,7 @@ export function stockIdentityKey(state: AppState, product: Product) {
   return itemKey(state, {
     catalogId: product.catalogId,
     customName: product.name,
-    unit: product.unit,
+    unit: stockFactUnit(state, product),
   });
 }
 

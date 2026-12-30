@@ -11,6 +11,7 @@ import { removeStockProduct } from "@/lib/ekonomka/mutate";
 import { purchasesOf } from "@/lib/ekonomka/predict";
 import { catalogSearchLabels, categoryForLine } from "@/lib/ekonomka/quick-catalog";
 import { runningLowItems, stockCatalog } from "@/lib/ekonomka/running-low";
+import { stockDisplayUnit, stockFactUnit } from "@/lib/ekonomka/stock-unit";
 import { foldStockText, searchStockRecords } from "@/lib/ekonomka/stock-search";
 import { canUse } from "@/lib/ekonomka/upgrade";
 import type { StockStatus } from "@/lib/ekonomka/types";
@@ -57,8 +58,9 @@ export function StockPanel() {
         : last && last.qty > 0 && Number.isFinite(forecast?.ratio)
           ? Math.max(0, last.qty * (1 - Math.min(Math.max(forecast?.ratio ?? 0, 0), 1)))
           : null;
+      const unit = stockDisplayUnit(state, product);
       const meta = left != null && (forecast?.status === "empty" || product.depletedAt || left > 0)
-        ? `${shownQty(left)} ${t(`unit.${product.unit}`)}`
+        ? `${shownQty(left)} ${t(`unit.${unit}`)}`
         : "";
       return {
         ...row,
@@ -77,8 +79,8 @@ export function StockPanel() {
           status === "empty" ? t("wallet.buy") : "",
           status === "in_stock" ? t("wallet.inStock") : "",
           status === "untracked" ? t("wallet.off") : "",
-          product.unit,
-          t(`unit.${product.unit}`),
+          unit,
+          t(`unit.${unit}`),
           meta,
           product.categoryId,
           catLabel === catKey ? "" : catLabel,
@@ -132,7 +134,7 @@ export function StockPanel() {
       regularMinor,
       storeId: last?.storeId,
       reason: "prediction",
-      unit: product.unit,
+      unit: stockFactUnit(state, product),
       categoryId: categoryForLine({ productId, catalogId: product.catalogId }, product.categoryId),
     }, name ? t("list.filledOne", { name }) : t("home.added"));
   }
@@ -208,7 +210,8 @@ export function StockPanel() {
         {rows.map(({ product, forecast }) => {
           const name = productLabel(product, t);
           const status = stockStatus(product, forecast);
-          const planned = isInCart(state, { productId: product.id, unit: product.unit }, true, true);
+          const unit = stockDisplayUnit(state, product);
+          const planned = isInCart(state, { productId: product.id, unit }, true, true);
           const last = purchasesOf(state, product.id).at(-1);
           const left = forecast?.status === "empty" || product.depletedAt
             ? 0
@@ -216,7 +219,7 @@ export function StockPanel() {
               ? Math.max(0, last.qty * (1 - Math.min(Math.max(forecast?.ratio ?? 0, 0), 1)))
               : null;
           const meta = left != null && (forecast?.status === "empty" || product.depletedAt || left > 0)
-            ? `${shownQty(left)} ${t(`unit.${product.unit}`)}`
+            ? `${shownQty(left)} ${t(`unit.${unit}`)}`
             : t("wallet.purchases", { count: forecast?.purchaseCount ?? 0 });
           return (
             <li key={product.id} className="flex h-full min-h-20 min-w-0 flex-col gap-2 rounded-card bg-card p-3 shadow-card">

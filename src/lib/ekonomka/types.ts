@@ -234,6 +234,7 @@ export type ReceiptItem = {
   id: string;
   productId: string;
   quantity: number;
+  unit?: Unit;
   unitVolume: number;
   regularUnit: number | null;
   paidUnit: number;
@@ -405,6 +406,7 @@ export type Forecast = {
 export type PurchasePoint = {
   at: number;
   qty: number;
+  unit?: Unit;
   paidUnit: number;
   regularUnit: number | null;
   storeId: string;

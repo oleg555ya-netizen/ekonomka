@@ -36,6 +36,7 @@ import { isPro, PRIVACY_VERSION, radiusMetersOf } from "./upgrade";
 import { lineSaved } from "./analytics";
 import { catalogCanonicalName, categoryForLine, categoryForNamedLine, isPlaceholderName, matchQuickName, quickByProductId, quickItem } from "./quick-catalog";
 import { isInCart, type CartRef } from "./cart";
+import { asStockUnit, measureOfUnit } from "./stock-unit";
 
 export function convertCurrency(state: AppState, next: CurrencyCode, chosen = false): AppState {
   const from = state.settings.currency;
@@ -557,9 +558,11 @@ function touch(state: AppState): AppState {
 }
 
 function measureOf(unit: Unit): Measure {
-  if (unit === "kg" || unit === "g" || unit === "lb" || unit === "oz") return "mass";
-  if (unit === "l" || unit === "ml") return "volume";
-  return "count";
+  return measureOfUnit(unit);
+}
+
+function plannedUnit(item: ListItem, product?: Product, quickUnit?: Unit): Unit {
+  return asStockUnit(item.unit) ?? product?.unit ?? asStockUnit(quickUnit) ?? "pcs";
 }
 
 export function matchPlannedItem(
@@ -902,7 +905,7 @@ function restockProduct(product: Product, line: PurchaseLine): Product {
     lowHiddenAt: null,
     stockRemoved: false,
     unit: line.unit || product.unit,
-    measure: line.measure || product.measure,
+    measure: measureOf(line.unit || product.unit),
     categoryId: line.categoryId || product.categoryId,
     unitVolume: line.unitVolume > 0 ? line.unitVolume : product.unitVolume || 1,
     catalogId: product.catalogId || line.catalogId,
@@ -915,8 +918,7 @@ function resolvePurchaseLine(line: PurchaseLine, currency: CurrencyCode): Purcha
   const quick = (line.catalogId ? quickItem(line.catalogId) : undefined) ?? named;
   const productId = line.productId || quick?.productId;
   const catalogId = quick?.id ?? line.catalogId;
-  const adoptCatalog = Boolean(named && line.unit === "pcs" && (line.categoryId === "pantry" || !line.categoryId) && (named.unit !== "pcs" || named.categoryId !== "pantry"));
-  const unit = adoptCatalog && named ? named.unit : line.unit || quick?.unit || "pcs";
+  const unit = asStockUnit(line.unit) ?? asStockUnit(quick?.unit) ?? "pcs";
   const paid = Number.isFinite(line.paidUnit) ? fromCents(toCents(Math.max(0, line.paidUnit), currency), currency) : 0;
   const name = line.name.trim() || (quick ? catalogCanonicalName(quick.id) : "");
   return {
@@ -974,6 +976,7 @@ export function commitPurchase(
       id: uid("ri"),
       productId: created.product.id,
       quantity: line.quantity,
+      unit: line.unit,
       unitVolume: line.unitVolume,
       regularUnit: line.promo ? (line.regularUnit ?? line.paidUnit) : line.regularUnit,
       paidUnit: line.paidUnit,
@@ -1030,7 +1033,7 @@ export function buyPlannedItem(state: AppState, id: string): AppState {
   const quick = item.catalogId ? quickItem(item.catalogId) : undefined;
   const productId = item.productId ?? quick?.productId;
   const product = productId ? state.products.find((entry) => entry.id === productId) : undefined;
-  const unit = item.unit ?? quick?.unit ?? product?.unit ?? "pcs";
+  const unit = plannedUnit(item, product, quick?.unit);
   const quantity = Number.isFinite(item.quantity) ? round2(item.quantity) : 0;
   if (!(quantity > 0)) return state;
   const paid = item.priceUnset || !Number.isFinite(item.paidUnit) ? 0 : round2(Math.max(0, item.paidUnit));
@@ -1092,7 +1095,7 @@ export function checkout(
     const quick = item.catalogId ? quickItem(item.catalogId) : undefined;
     const productId = item.productId ?? quick?.productId;
     const product = productId ? state.products.find((entry) => entry.id === productId) : undefined;
-    const unit = item.unit ?? quick?.unit ?? product?.unit ?? "pcs";
+    const unit = plannedUnit(item, product, quick?.unit);
     const paid = item.priceUnset || !Number.isFinite(item.paidUnit) ? 0 : round2(Math.max(0, item.paidUnit));
     const line: PurchaseLine = {
       name: item.catalogId ? catalogCanonicalName(item.catalogId) : (product?.name ?? item.customName?.trim() ?? ""),
@@ -1186,7 +1189,7 @@ export function payCheckedCart(state: AppState): AppState {
     const quick = item.catalogId ? quickItem(item.catalogId) : undefined;
     const productId = item.productId ?? quick?.productId;
     const product = productId ? state.products.find((entry) => entry.id === productId) : undefined;
-    const unit = item.unit ?? quick?.unit ?? product?.unit ?? "pcs";
+    const unit = plannedUnit(item, product, quick?.unit);
     const paid = majorUnit(item.paidUnit, currency);
     const regular = item.regularUnit != null && Number.isFinite(item.regularUnit) ? majorUnit(item.regularUnit, currency) : null;
     const name = item.catalogId ? catalogCanonicalName(item.catalogId) : (product?.name ?? item.customName?.trim() ?? "");

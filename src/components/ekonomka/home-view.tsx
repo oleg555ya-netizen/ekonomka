@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { budgetSnapshot, inPantry, isStockProduct, nearby, productLabel, storesOnMap, suggestPrice } from "@/lib/ekonomka/analytics";
 import { isInCart } from "@/lib/ekonomka/cart";
 import { runningLowItems } from "@/lib/ekonomka/running-low";
+import { stockDisplayUnit, stockFactUnit } from "@/lib/ekonomka/stock-unit";
 import { radarScopeOf, readRadarPool, visibleRadarOffers, type RadarOffer } from "@/lib/ekonomka/deal-cards";
 import { radiusMetersOf } from "@/lib/ekonomka/upgrade";
 import { useCart } from "@/lib/ekonomka/context";
@@ -94,7 +95,7 @@ function StockLine({
   const t = useT();
   const { product, forecast } = item;
   const last = purchasesOf(state, product.id).at(-1);
-  const unit = t(`unit.${product.unit}`);
+  const unit = t(`unit.${stockDisplayUnit(state, product)}`);
   const ratio = forecast?.ratio;
   const left = last && last.qty > 0 && Number.isFinite(ratio)
     ? round2(Math.max(0, last.qty * (1 - Math.min(Math.max(ratio ?? 0, 0), 1))))
@@ -146,7 +147,7 @@ export function HomeView() {
   const mandatory = periodMandatoryMinor(state, snap.start, snap.end, state.settings.currency, true);
   const plannedSpends = plannedSpendWindowMinor(state, snap.start, snap.end, state.settings.currency);
   const hasOwnStock = state.products.some((product) => inPantry(state, product) && isStockProduct(state, product));
-  const inCart = (product: { id: string; unit: string }) => isInCart(state, { productId: product.id, unit: product.unit }, true, true);
+  const inCart = (product: { id: string; unit: string; catalogId?: string; name: string }) => isInCart(state, { productId: product.id, unit: stockDisplayUnit(state, product) }, true, true);
   const low = useMemo(() => runningLowItems(state, now), [state, now]);
   const [poolCards, setPoolCards] = useState(() => readRadarPool(state.settings.country));
   useEffect(() => {
@@ -207,7 +208,7 @@ export function HomeView() {
       regularMinor,
       storeId: last?.storeId,
       reason: "prediction",
-      unit: product.unit,
+      unit: stockFactUnit(state, product),
       categoryId: categoryForLine({ productId, catalogId: product.catalogId }, product.categoryId),
     }, name ? t("list.filledOne", { name }) : t("home.added"));
   }

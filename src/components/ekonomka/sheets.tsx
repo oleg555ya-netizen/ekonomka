@@ -19,6 +19,7 @@ import {
   updateListItem,
   commitPurchase,
   convertCurrency,
+  matchPlannedItem,
   productByBarcode,
   setBudget,
 } from "@/lib/ekonomka/mutate";
@@ -36,6 +37,7 @@ import { SpendPlanSheet } from "./spend-plan-sheet";
 import { SheetFrame, btnPrimary, btnSecondary, buzz, fieldClass, sheetPanel, toneClass } from "./ui";
 import { SubscriptionPanel } from "./subscription-panel";
 import { isPlannedReturn, matchQuickName } from "@/lib/ekonomka/quick-catalog";
+import { asStockUnit, measureOfUnit } from "@/lib/ekonomka/stock-unit";
 import { detectCode, detectCodeFile, parseReceiptQr, type ScanHit } from "@/lib/ekonomka/coupon-scan";
 import { canUse, recordScan } from "@/lib/ekonomka/upgrade";
 import { LedgerSheet } from "./ledger-sheet";
@@ -54,6 +56,7 @@ type Line = {
   promo: boolean;
   barcode?: string;
   productId?: string;
+  unitTouched?: boolean;
 };
 
 function makeLine(seed?: Partial<Line>): Line {
@@ -207,6 +210,10 @@ function PurchaseSheet({ prefill }: { prefill?: PurchasePrefill }) {
     : prefill?.barcode
       ? productByBarcode(state, prefill.barcode)
       : undefined;
+  const planned = matched
+    ? matchPlannedItem(state.list, { productId: matched.id, catalogId: matched.catalogId, customName: matched.name })
+    : undefined;
+  const plannedUnit = asStockUnit(planned?.unit) ?? matched?.unit;
   const suggested = matched ? suggestPrice(state, matched.id) : { paid: 0, regular: null as number | null };
   const namedStore = prefill?.storeName
     ? state.stores.find((store) => store.name.trim().toLowerCase() === prefill.storeName!.trim().toLowerCase())
@@ -227,8 +234,8 @@ function PurchaseSheet({ prefill }: { prefill?: PurchasePrefill }) {
           ? {
               name: matched.name,
               categoryId: matched.categoryId,
-              unit: matched.unit,
-              measure: matched.measure,
+              unit: plannedUnit ?? matched.unit,
+              measure: plannedUnit ? measureOfUnit(plannedUnit) : matched.measure,
               volume: String(matched.unitVolume),
               paid: suggested.paid ? String(suggested.paid) : "",
               regular: suggested.regular ? String(suggested.regular) : "",
@@ -253,6 +260,7 @@ function PurchaseSheet({ prefill }: { prefill?: PurchasePrefill }) {
         categoryId: line.categoryId,
         quantity: Number(line.quantity.replace(",", ".")),
         unit: line.unit,
+        unitTouched: line.unitTouched,
         measure: line.measure,
         unitVolume: Number(line.volume.replace(",", ".")) || 1,
         paidUnit: parseDecimal(line.paid) ?? 0,
@@ -287,8 +295,13 @@ function PurchaseSheet({ prefill }: { prefill?: PurchasePrefill }) {
         });
         if (!hit) return line;
         used.add(hit.id);
+        const unit = line.unitTouched
+          ? (asStockUnit(line.unit) ?? asStockUnit(hit.unit) ?? line.unit)
+          : (asStockUnit(hit.unit) ?? asStockUnit(line.unit) ?? line.unit);
         return {
           ...line,
+          unit,
+          measure: measureOfUnit(unit),
           party: hit.party,
           categoryId: line.categoryId && line.categoryId !== "pantry" ? line.categoryId : hit.categoryId || line.categoryId,
         };
@@ -381,15 +394,19 @@ function PurchaseSheet({ prefill }: { prefill?: PurchasePrefill }) {
               onBlur={(event) => {
                 const quick = matchQuickName(event.target.value);
                 if (!quick) return;
-                const measure: Measure = quick.unit === "kg" || quick.unit === "g" ? "mass" : quick.unit === "l" || quick.unit === "ml" ? "volume" : "count";
-                patch(setLines, line.key, { categoryId: catalogCategory(quick.categoryId), unit: quick.unit, measure });
+                const next: Partial<Line> = { categoryId: catalogCategory(quick.categoryId) };
+                if (!line.unitTouched) {
+                  next.unit = quick.unit;
+                  next.measure = measureOfUnit(quick.unit);
+                }
+                patch(setLines, line.key, next);
               }}
             />
             <QtyPill
               quantity={Number(line.quantity.replace(",", ".")) || 1}
               unit={line.unit}
               onChange={(next) => {
-                const measure: Measure = next.unit === "kg" || next.unit === "g" || next.unit === "lb" || next.unit === "oz" ? "mass" : next.unit === "l" || next.unit === "ml" ? "volume" : "count";
+                const measure = measureOfUnit(next.unit);
                 const paid = parseDecimal(line.paid);
                 const regular = line.regular.trim() === "" ? null : parseDecimal(line.regular);
                 const scaled = next.unit === line.unit
@@ -398,6 +415,7 @@ function PurchaseSheet({ prefill }: { prefill?: PurchasePrefill }) {
                 patch(setLines, line.key, {
                   quantity: String(next.quantity),
                   unit: next.unit,
+                  unitTouched: next.unit !== line.unit ? true : line.unitTouched,
                   measure,
                   ...(scaled?.converted && scaled.paidUnit != null ? { paid: String(scaled.paidUnit).replace(".", ",") } : {}),
                   ...(scaled?.converted && scaled.regularUnit != null ? { regular: String(scaled.regularUnit).replace(".", ",") } : {}),
