@@ -213,6 +213,39 @@ export function unitMarketOf(country?: string | null, region?: string | null): U
 }
 
 /** Full selector list. Region only changes order; every unit stays available. */
+export const CORE_UNITS: Unit[] = ["pcs", "pack", "kg", "g", "l", "ml"];
+
+const REGION_LAYER: Record<UnitMarket, Unit[]> = {
+  EU: [],
+  US: ["oz", "lb", "fl_oz_us", "pt_us", "qt_us", "gal_us"],
+  UK: ["oz", "lb", "fl_oz_uk", "pt_uk", "gal_uk"],
+};
+
+const HOUSEHOLD_PACKS: Unit[] = ["roll", "set"];
+
+function householdChemicals(categoryId?: string | null) {
+  const id = (categoryId ?? "").trim().toLowerCase();
+  return id === "household_chemicals" || id === "home" || id === "household" || id === "paper" || id === "housewares";
+}
+
+/** First screen: core + regional layer + category packs. Rare units stay behind «Все меры». */
+export function unitsForPicker(market: UnitMarket, categoryId?: string | null, current?: Unit | string | null) {
+  const primary: Unit[] = [];
+  const seen = new Set<Unit>();
+  const push = (unit: Unit) => {
+    if (seen.has(unit)) return;
+    seen.add(unit);
+    primary.push(unit);
+  };
+  for (const unit of CORE_UNITS) push(unit);
+  for (const unit of REGION_LAYER[market] ?? REGION_LAYER.EU) push(unit);
+  if (householdChemicals(categoryId)) {
+    for (const unit of HOUSEHOLD_PACKS) push(unit);
+  }
+  const more = unitsForMarket(market, current).filter((unit) => !seen.has(unit));
+  return { primary, more };
+}
+
 export function unitsForMarket(market: UnitMarket, current?: Unit | string | null): Unit[] {
   const ordered = MARKET_ORDER[market] ?? MARKET_ORDER.EU;
   const seen = new Set<Unit>();

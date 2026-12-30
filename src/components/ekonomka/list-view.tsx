@@ -459,6 +459,7 @@ export function ListView() {
                           <QtyPill
                             quantity={item.quantity}
                             unit={lineUnit}
+                            categoryId={item.categoryId}
                             onChange={(next) => update((current) => updateListItem(current, item.id, next))}
                           />
                         )}
@@ -545,6 +546,7 @@ export function ListView() {
                       <QtyPill
                         quantity={row.quantity}
                         unit={row.unit}
+                        categoryId={row.categoryId}
                         onChange={(next) => setDrafts((current) => current.map((item) => {
                           if (item.key !== row.key) return item;
                           if (next.unit === item.unit) return { ...item, ...next };

@@ -233,6 +233,45 @@ test("cart gallons stay gallons through purchase and stock", () => {
   payCartUnit("gal_uk", "Сироп");
 });
 
+test("DE household chemicals keep a short first screen and hide rare units", () => {
+  assert.equal(units.unitMarketOf("DE", "EU"), "EU");
+  const picker = units.unitsForPicker("EU", "household_chemicals", "pcs");
+  assert.deepEqual(picker.primary, ["pcs", "pack", "kg", "g", "l", "ml", "roll", "set"]);
+  for (const unit of ["year", "visit", "hour", "m2", "month", "ct", "fl_oz_us", "gal_us", "gal_uk", "fl_oz_uk"]) {
+    assert.equal(picker.primary.includes(unit), false, unit);
+  }
+  assert.equal(picker.more.includes("year"), true);
+  assert.equal(picker.more.includes("visit"), true);
+  assert.equal(picker.more.includes("hour"), true);
+  assert.equal(picker.more.includes("m2"), true);
+  assert.equal(picker.more.includes("gal_us"), true);
+  assert.equal(picker.more.includes("gal_uk"), true);
+});
+
+test("all units stay available for an old rare measure without rewriting it", () => {
+  const saved = units.asUnit("gal_us");
+  assert.equal(saved, "gal_us");
+  const picker = units.unitsForPicker("EU", "home", saved);
+  assert.equal(picker.primary.includes("gal_us"), false);
+  assert.equal(picker.more.includes("gal_us"), true);
+  assert.equal(picker.more[0], "gal_us");
+  let state = seed.blankState();
+  state = mutate.addToCart(state, { customName: "Сок", quantity: 1, paidMinor: 250, reason: "manual", unit: "gal_us", categoryId: "home" });
+  assert.equal(state.list[0].unit, "gal_us");
+  assert.equal(state.list[0].paidUnit, 2.5);
+});
+
+test("switching a cart measure keeps the line total in minorDigits", () => {
+  let state = seed.blankState();
+  state = mutate.addToCart(state, { customName: "Молоко", quantity: 1, paidMinor: 199, reason: "manual", unit: "l", categoryId: "dairy" });
+  const before = ids.lineCents(state.list[0].paidUnit, state.list[0].quantity, state.settings.currency);
+  assert.equal(before, 199);
+  state = mutate.updateListItem(state, state.list[0].id, { unit: "ml" });
+  assert.equal(state.list[0].unit, "ml");
+  assert.equal(ids.lineCents(state.list[0].paidUnit, state.list[0].quantity, state.settings.currency), before);
+  assert.equal(Number.isInteger(before), true);
+});
+
 test("decimal ounce and gallon steps keep quantity precision", () => {
   assert.equal(amount.stepFor("oz"), 1);
   assert.equal(amount.stepFor("gal_us"), 0.25);

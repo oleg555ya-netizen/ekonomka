@@ -182,6 +182,7 @@ function PlanSheet({ onClose }: { onClose: () => void }) {
         <QtyPill
           quantity={quantity}
           unit={unit}
+          categoryId={categoryId}
           onChange={(next) => {
             if (next.unit !== unit) {
               setUnitTouched(true);
@@ -483,6 +484,7 @@ function PurchaseSheet({ prefill }: { prefill?: PurchasePrefill }) {
             <QtyPill
               quantity={Number(line.quantity.replace(",", ".")) || 1}
               unit={line.unit}
+              categoryId={line.categoryId}
               onChange={(next) => {
                 const measure = measureOfUnit(next.unit);
                 const paid = parseDecimal(line.paid);

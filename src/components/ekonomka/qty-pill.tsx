@@ -5,7 +5,7 @@ import { bumpQty, retargetMeasure } from "@/lib/ekonomka/amount";
 import { useCartShell } from "@/lib/ekonomka/context";
 import { activeLocale, useT } from "@/lib/ekonomka/i18n";
 import type { Unit } from "@/lib/ekonomka/types";
-import { asUnit, unitMarketOf, unitsForMarket } from "@/lib/ekonomka/units";
+import { asUnit, unitMarketOf, unitsForPicker } from "@/lib/ekonomka/units";
 
 export function shownQty(value: number) {
   if (!Number.isFinite(value) || value <= 0) return "1";
@@ -15,9 +15,11 @@ export function shownQty(value: number) {
 
 export function UnitPick({
   unit,
+  categoryId,
   onChange,
 }: {
   unit: Unit;
+  categoryId?: string | null;
   onChange: (unit: Unit) => void;
 }) {
   const t = useT();
@@ -25,10 +27,12 @@ export function UnitPick({
   const root = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [pos, setPos] = useState<{ top?: number; bottom?: number; left: number; maxH: number } | null>(null);
   const safeUnit = asUnit(unit) ?? "pcs";
   const market = unitMarketOf(state?.settings.country, state?.settings.region);
-  const units = unitsForMarket(market, safeUnit);
+  const units = unitsForPicker(market, categoryId, safeUnit);
+  const shown = moreOpen ? [...units.primary, ...units.more] : units.primary;
 
   function placeMenu() {
     const el = root.current;
@@ -49,6 +53,7 @@ export function UnitPick({
   useLayoutEffect(() => {
     if (!open) {
       setPos(null);
+      setMoreOpen(false);
       return;
     }
     placeMenu();
@@ -102,7 +107,7 @@ export function UnitPick({
           role="listbox"
           aria-label={t("list.changeUnit")}
         >
-          {units.map((item) => (
+          {shown.map((item) => (
             <button
               key={item}
               type="button"
@@ -117,6 +122,15 @@ export function UnitPick({
               {t(`unit.${item}`)}
             </button>
           ))}
+          {units.more.length > 0 && !moreOpen ? (
+            <button
+              type="button"
+              className="col-span-2 min-h-11 rounded-2xl border border-line bg-paper px-2 text-xs font-bold text-ink"
+              onClick={() => setMoreOpen(true)}
+            >
+              {t("list.allUnits")}
+            </button>
+          ) : null}
         </div>,
         document.body,
       ) : null}
@@ -127,10 +141,12 @@ export function UnitPick({
 export function QtyPill({
   quantity,
   unit,
+  categoryId,
   onChange,
 }: {
   quantity: number;
   unit: Unit;
+  categoryId?: string | null;
   onChange: (next: { quantity: number; unit: Unit }) => void;
 }) {
   const t = useT();
@@ -150,6 +166,7 @@ export function QtyPill({
       <span className="min-w-5 shrink-0 px-0.5 text-center text-sm font-bold tabular-nums">{shownQty(safeQty)}</span>
       <UnitPick
         unit={safeUnit}
+        categoryId={categoryId}
         onChange={(next) => {
           const converted = retargetMeasure({ quantity: safeQty, unit: safeUnit }, next);
           onChange({ quantity: converted.quantity, unit: converted.unit });

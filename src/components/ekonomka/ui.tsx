@@ -131,8 +131,8 @@ export function SheetFrame({ title, onClose, children }: { title: string; onClos
   );
 }
 
-export function UnitSwitch({ value, onChange }: { value: Unit; onChange: (unit: Unit) => void }) {
-  return <UnitPick unit={value} onChange={onChange} />;
+export function UnitSwitch({ value, categoryId, onChange }: { value: Unit; categoryId?: string | null; onChange: (unit: Unit) => void }) {
+  return <UnitPick unit={value} categoryId={categoryId} onChange={onChange} />;
 }
 
 export const btnPrimary = "inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary px-4 text-center font-bold text-paper active:brightness-95 disabled:opacity-50";
