@@ -1,11 +1,7 @@
 import { normalizeName } from "./ids";
-import { convertMinor, dayKey, parseDayKey, receiptAmountToBase, startOfDay, toMinor } from "./money";
+import { dayKey, parseDayKey, receiptAmountToBase, startOfDay, toMinor } from "./money";
 import { upcomingOccurrences, type RecurringOccurrence } from "./recurring";
 import type { AppState, CurrencyCode, PlannedSpend, Receipt } from "./types";
-
-const CURRENCIES = new Set<string>([
-  "USD", "EUR", "UAH", "CAD", "PLN", "GBP", "CZK", "SEK", "DKK", "NOK", "HUF", "RON", "BGN", "CHF", "RSD", "ISK", "BAM", "ALL", "MKD", "MDL",
-]);
 
 export const TODAY_RADAR_LIMIT = 3;
 
@@ -26,10 +22,6 @@ function optionalMinor(value: unknown) {
   return Math.max(0, Math.round(n));
 }
 
-function currencyOf(value: unknown, fallback: CurrencyCode): CurrencyCode {
-  return typeof value === "string" && CURRENCIES.has(value) ? (value as CurrencyCode) : fallback;
-}
-
 export function plannedAmountMinor(row: PlannedSpend) {
   return row.amountMinor != null && row.amountMinor > 0 ? row.amountMinor : null;
 }
@@ -47,7 +39,7 @@ export function sanitizePlannedSpend(raw: unknown, fallbackCurrency: CurrencyCod
     id,
     title,
     amountMinor,
-    currency: currencyOf(row.currency, fallbackCurrency),
+    currency: fallbackCurrency,
     dateKey,
     status: paid ? "paid" : "planned",
     paidAmountMinor: paid ? optionalMinor(row.paidAmountMinor ?? row.amountMinor) : null,
@@ -73,12 +65,12 @@ export function plannedSpendWindowMinor(state: AppState, start: Date, end: Date,
       if (row.receiptId) continue;
       const paid = row.paidAmountMinor ?? plannedAmountMinor(row);
       if (paid == null) continue;
-      fact += convertMinor(paid, row.currency, currency);
+      fact += paid;
       continue;
     }
     const amount = plannedAmountMinor(row);
     if (amount == null) continue;
-    plan += convertMinor(amount, row.currency, currency);
+    plan += amount;
   }
   return { plan, fact };
 }
@@ -203,7 +195,7 @@ export function matchPlannedSpendForReceipt(state: AppState, receipt: Receipt): 
     if (spend.dateKey <= date) score += 1;
     const amount = plannedAmountMinor(spend);
     if (amount != null && total > 0) {
-      const planned = convertMinor(amount, spend.currency, state.settings.currency);
+      const planned = amount;
       const gap = Math.abs(planned - total);
       if (gap === 0) score += 3;
       else if (gap * 5 <= Math.max(planned, total)) score += 1;

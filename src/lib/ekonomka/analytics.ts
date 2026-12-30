@@ -39,6 +39,8 @@ export type BudgetSnapshot = {
   saved: number;
   available: number;
   daily: number;
+  /** Remainder after fact and unpaid obligations. Cart plan stays out, so this is not Free. */
+  forecastRemain: number;
 };
 
 export function lineSaved(paidUnit: number, regularUnit: number | null, quantity: number, currency?: CurrencyCode) {
@@ -117,12 +119,14 @@ export function budgetSnapshot(state: AppState, now: number): BudgetSnapshot {
   const freeCents = toCents(total, currency) - spentCents - toCents(cart, currency) + toCents(back, currency) - planMinor;
   const available = fromCents(freeCents, currency);
   const daily = fromCents(freeCents > 0 ? Math.round(freeCents / daysLeft) : 0, currency);
+  /** Forecast remainder = budget total − fact + planned returns − unpaid bills − unpaid calendar spends. */
+  const forecastRemain = fromCents(toCents(total, currency) - spentCents + toCents(back, currency) - planMinor, currency);
   let saved = 0;
   for (const receipt of state.receipts) {
     if (!inPeriod(receipt.purchasedAt, start, end)) continue;
     saved += toCents(receiptAmountToBase(receiptSaved(receipt), receipt, currency), currency);
   }
-  return { start, end, daysLeft, daysTotal, base, rollover, total, spent: fromCents(spentCents, currency), cart, back, saved: fromCents(saved, currency), available, daily };
+  return { start, end, daysLeft, daysTotal, base, rollover, total, spent: fromCents(spentCents, currency), cart, back, saved: fromCents(saved, currency), available, daily, forecastRemain };
 }
 
 export function settlePeriods(state: AppState, now = Date.now()): AppState {

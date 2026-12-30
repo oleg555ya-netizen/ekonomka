@@ -1659,7 +1659,7 @@ export function updatePlannedSpend(
 ): AppState {
   const row = (state.plannedSpends ?? []).find((item) => item.id === spendId);
   if (!row || row.status === "paid") return state;
-  const next = sanitizePlannedSpend({ ...row, ...patch }, state.settings.currency);
+  const next = sanitizePlannedSpend({ ...row, ...patch, currency: state.settings.currency }, state.settings.currency);
   if (!next) return state;
   return {
     ...state,
@@ -1756,6 +1756,7 @@ export function applyDueAutoDebits(state: AppState, now = Date.now()): AppState 
     changed = true;
     return {
       ...row,
+      currency: state.settings.currency,
       status: "paid" as const,
       paidAmountMinor: row.amountMinor,
       paidAt: new Date(now).toISOString(),

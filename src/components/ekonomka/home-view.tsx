@@ -182,7 +182,7 @@ function SpendRadarLine({
           </span>
         </span>
         <span className="shrink-0 text-sm font-bold tabular-nums">
-          {amount == null ? t("home.amountUnset") : formatMoney(fromMinor(convertMinor(amount, spend.currency, state.settings.currency), state.settings.currency), state.settings.currency)}
+          {amount == null ? t("home.amountUnset") : formatMoney(fromMinor(amount, state.settings.currency), state.settings.currency)}
         </span>
       </button>
       {paid && spend.autoDebited ? (
@@ -468,6 +468,13 @@ export function HomeView() {
             </span>
             <Meter amount={snap.cart} total={snap.total} currency={state.settings.currency} tone="accent" label={t("home.meterPct", { pct: meterPct(snap.cart, snap.total, state.settings.currency) })} />
           </Link>
+          <div className="min-h-11" data-budget-bills="">
+            <span className="flex items-baseline justify-between gap-3">
+              <span className="min-w-0 font-bold text-pretty text-muted">{t("home.freeBills")}</span>
+              <span className="shrink-0 font-sans font-bold tabular-nums">{formatMoney(formatMinor(dueMinor, state.settings.currency), state.settings.currency)}</span>
+            </span>
+            <Meter amount={formatMinor(dueMinor, state.settings.currency)} total={snap.total} currency={state.settings.currency} tone="primary" label={t("home.meterPct", { pct: meterPct(formatMinor(dueMinor, state.settings.currency), snap.total, state.settings.currency) })} />
+          </div>
         </div>
         <p className={`mt-3 flex flex-wrap items-baseline gap-x-1.5 text-sm leading-snug ${snap.available < 0 ? "text-alert" : ""}`}>
           <span>{t(snap.daysLeft === 1 ? "home.dayLeftShort" : "home.daysLeftShort", { count: snap.daysLeft })}</span>
@@ -475,18 +482,6 @@ export function HomeView() {
           <span>{t("home.dailyLimit", { amount: formatMoney(snap.daily, state.settings.currency) })}</span>
         </p>
         <ul className="mt-3 grid gap-1 text-sm">
-          <li className="flex items-baseline justify-between gap-3">
-            <span className="text-muted">{t("home.freeFact")}</span>
-            <span className="font-bold tabular-nums">{formatMoney(snap.spent, state.settings.currency)}</span>
-          </li>
-          <li className="flex items-baseline justify-between gap-3">
-            <span className="text-muted">{t("home.freeCart")}</span>
-            <span className="font-bold tabular-nums">{formatMoney(snap.cart, state.settings.currency)}</span>
-          </li>
-          <li className="flex items-baseline justify-between gap-3">
-            <span className="text-muted">{t("home.freeBills")}</span>
-            <span className="font-bold tabular-nums">{formatMoney(formatMinor(dueMinor, state.settings.currency), state.settings.currency)}</span>
-          </li>
           {snap.back > 0 ? (
             <li className="flex items-baseline justify-between gap-3">
               <span className="text-muted">{t("home.returnMoney")}</span>
@@ -498,7 +493,13 @@ export function HomeView() {
             <span className={`font-bold tabular-nums ${snap.available < 0 ? "text-alert" : "text-primary"}`}>{formatMoney(snap.available, state.settings.currency)}</span>
           </li>
         </ul>
-        {dueMinor > 0 ? <p className="mt-2 text-sm text-muted">{t("home.forecastMark")}</p> : null}
+        <p className="mt-2 flex min-h-11 items-center justify-between gap-3 rounded-2xl bg-primary-soft px-3 py-2 text-sm" data-budget-forecast="">
+          <span className="flex min-w-0 items-center gap-2 font-bold text-primary">
+            <span className="size-2 shrink-0 rounded-full bg-primary" aria-hidden="true" />
+            <span className="min-w-0 break-words">{t("home.forecastRemain")}</span>
+          </span>
+          <span className="shrink-0 font-bold tabular-nums text-primary">{formatMoney(snap.forecastRemain, state.settings.currency)}</span>
+        </p>
         {budgetPressure ? (
           <p className={`mt-2 text-sm font-bold ${snap.available < 0 ? "text-alert" : "text-ink"}`}>
             {snap.available < 0 ? t("home.budgetOver") : t("home.budgetTight")}
@@ -759,12 +760,13 @@ function meterPct(amount: number, total: number, currency: Parameters<typeof toC
   return Math.min(100, Math.max(0, Math.round((amountMinor * 100) / totalMinor)));
 }
 
-function Meter({ amount, total, currency, tone, label }: { amount: number; total: number; currency: Parameters<typeof toCents>[1]; tone: "ink" | "accent"; label: string }) {
+function Meter({ amount, total, currency, tone, label }: { amount: number; total: number; currency: Parameters<typeof toCents>[1]; tone: "ink" | "accent" | "primary"; label: string }) {
   const width = meterPct(amount, total, currency);
+  const fill = tone === "ink" ? "bg-ink" : tone === "accent" ? "bg-accent" : "bg-primary";
   return (
     <span className="mt-1.5 grid gap-1">
       <span className="block h-2 overflow-hidden rounded-full bg-line" aria-hidden>
-        <span className={`block h-full rounded-full ${tone === "ink" ? "bg-ink" : "bg-accent"}`} style={{ width: `${width}%` }} />
+        <span className={`block h-full rounded-full ${fill}`} style={{ width: `${width}%` }} />
       </span>
       <span className="text-xs font-bold text-muted">{label}</span>
     </span>

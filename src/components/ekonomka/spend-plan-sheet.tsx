@@ -15,7 +15,7 @@ export function SpendPlanSheet({ date, spendId }: { date: string; spendId?: stri
   const existing = spendId ? (state.plannedSpends ?? []).find((row) => row.id === spendId) : undefined;
   const [title, setTitle] = useState(existing?.title ?? "");
   const [amount, setAmount] = useState(
-    existing?.amountMinor != null ? String(fromMinor(existing.amountMinor, existing.currency)).replace(".", ",") : "",
+    existing?.amountMinor != null ? String(fromMinor(existing.amountMinor, state.settings.currency)).replace(".", ",") : "",
   );
   const [day, setDay] = useState(existing?.dateKey ?? (parseDayKey(date) ? date : dayKey(new Date())));
   const [categoryId, setCategoryId] = useState(existing?.categoryId ?? "health");
