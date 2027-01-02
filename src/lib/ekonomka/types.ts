@@ -347,12 +347,24 @@ export type BillCategory = {
 
 export type PlannedSpendStatus = "planned" | "paid";
 
+export type RepeatInterval = "none" | "monthly" | "quarterly" | "yearly";
+
+export type PlannedSpendInstance = {
+  dateKey: string;
+  status: "paid" | "skipped";
+  paidAmountMinor: number | null;
+  paidAt: string | null;
+  autoDebited?: boolean;
+  receiptId?: string | null;
+};
+
 export type PlannedSpend = {
   id: string;
   title: string;
   /** Null means the amount is still unknown and must not enter the budget as 0. */
   amountMinor: number | null;
   currency: CurrencyCode;
+  /** Anchor date: the first or nearest payment. */
   dateKey: string;
   status: PlannedSpendStatus;
   paidAmountMinor: number | null;
@@ -360,9 +372,13 @@ export type PlannedSpend = {
   createdAt: string;
   categoryId?: string;
   autoDebit?: boolean;
+  autoPay?: boolean;
   autoDebited?: boolean;
   needsCheck?: boolean;
   receiptId?: string | null;
+  repeatInterval?: RepeatInterval;
+  nextDueDate?: string;
+  instances?: PlannedSpendInstance[];
 };
 
 export type RecurringPayment = {

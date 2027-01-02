@@ -29,7 +29,10 @@ export function DaySheet({ date }: { date: string }) {
     const stamp = startOfDay(new Date(receipt.purchasedAt));
     return stamp.getFullYear() === day.getFullYear() && stamp.getMonth() === day.getMonth() && stamp.getDate() === day.getDate();
   });
-  const spends = (state.plannedSpends ?? []).filter((row) => row.dateKey === date);
+  const spends = (state.plannedSpends ?? []).filter((row) => {
+    const due = row.nextDueDate || row.dateKey;
+    return due === date || (row.instances ?? []).some((item) => item.dateKey === date && item.status === "paid") || (!row.nextDueDate && row.dateKey === date);
+  });
   const empty = bills.length === 0 && receipts.length === 0 && spends.length === 0;
 
   return (
@@ -55,8 +58,9 @@ export function DaySheet({ date }: { date: string }) {
         {spends.length ? (
           <ul className="grid gap-2">
             {spends.map((row) => {
-              const paid = row.status === "paid";
-              const rawMinor = paid ? (row.paidAmountMinor ?? row.amountMinor) : row.amountMinor;
+              const instance = (row.instances ?? []).find((item) => item.dateKey === date && item.status === "paid");
+              const paid = row.status === "paid" || Boolean(instance);
+              const rawMinor = paid ? (instance?.paidAmountMinor ?? row.paidAmountMinor ?? row.amountMinor) : row.amountMinor;
               const minor = rawMinor == null ? null : convertMinor(rawMinor, row.currency, state.settings.currency);
               return (
                 <li key={row.id} className="grid gap-2 rounded-2xl border border-line bg-card px-3 py-2 text-sm">

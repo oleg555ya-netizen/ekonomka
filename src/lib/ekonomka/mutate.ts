@@ -6,7 +6,7 @@ import { clamp, fromCents, lineCents, normalizeName, round2, toCents, uid } from
 import { getLanguage, translate } from "./i18n";
 import { convertMinor, dayKey, fromMinor, parseDayKey, periodContaining, rateBetween, receiptAmountToBase, toMinor, type BudgetSpan } from "./money";
 import { newRecurringPayment, sanitizeBillCategories, sanitizeRecurringPayment } from "./recurring";
-import { sanitizePlannedSpend } from "./planned";
+import { nextRepeatDate, plannedAutoPay, plannedDueKey, plannedRepeats, sanitizePlannedSpend } from "./planned";
 import type { PlannedSpend, RecurringFact, RecurringPayment } from "./types";
 import type {
   AppState,
@@ -77,6 +77,10 @@ export function convertCurrency(state: AppState, next: CurrencyCode, chosen = fa
       ...row,
       amountMinor: row.amountMinor == null ? null : convertMinor(row.amountMinor, row.currency, next),
       paidAmountMinor: row.paidAmountMinor == null ? null : convertMinor(row.paidAmountMinor, row.currency, next),
+      instances: (row.instances ?? []).map((item) => ({
+        ...item,
+        paidAmountMinor: item.paidAmountMinor == null ? null : convertMinor(item.paidAmountMinor, row.currency, next),
+      })),
       currency: next,
     })),
     list: state.list.map((item) => ({
@@ -1655,11 +1659,18 @@ export function addPlannedSpend(
 export function updatePlannedSpend(
   state: AppState,
   spendId: string,
-  patch: Partial<Pick<PlannedSpend, "title" | "amountMinor" | "dateKey" | "categoryId" | "autoDebit">>,
+  patch: Partial<Pick<PlannedSpend, "title" | "amountMinor" | "dateKey" | "categoryId" | "autoDebit" | "autoPay" | "repeatInterval" | "nextDueDate">>,
 ): AppState {
   const row = (state.plannedSpends ?? []).find((item) => item.id === spendId);
-  if (!row || row.status === "paid") return state;
-  const next = sanitizePlannedSpend({ ...row, ...patch, currency: state.settings.currency }, state.settings.currency);
+  if (!row || (!plannedRepeats(row) && row.status === "paid")) return state;
+  const autoPay = patch.autoPay ?? patch.autoDebit;
+  const next = sanitizePlannedSpend({
+    ...row,
+    ...patch,
+    autoPay: autoPay == null ? plannedAutoPay(row) : Boolean(autoPay),
+    autoDebit: autoPay == null ? plannedAutoPay(row) : Boolean(autoPay),
+    currency: state.settings.currency,
+  }, state.settings.currency);
   if (!next) return state;
   return {
     ...state,
@@ -1674,13 +1685,63 @@ export function deletePlannedSpend(state: AppState, spendId: string): AppState {
 }
 
 export function postponePlannedSpend(state: AppState, spendId: string, dateKey: string): AppState {
-  return updatePlannedSpend(state, spendId, { dateKey });
+  const row = (state.plannedSpends ?? []).find((item) => item.id === spendId);
+  if (!row || !parseDayKey(dateKey)) return state;
+  if (plannedRepeats(row)) {
+    return updatePlannedSpend(state, spendId, { nextDueDate: dateKey });
+  }
+  return updatePlannedSpend(state, spendId, { dateKey, nextDueDate: dateKey });
+}
+
+function advancePlannedInstance(
+  row: PlannedSpend,
+  instance: { status: "paid" | "skipped"; paidAmountMinor: number | null; autoDebited: boolean; receiptId: string | null },
+  currency: AppState["settings"]["currency"],
+): PlannedSpend | null {
+  const due = plannedDueKey(row);
+  const nextDue = nextRepeatDate(row.dateKey, due, row.repeatInterval ?? "none");
+  if (!nextDue) return null;
+  return sanitizePlannedSpend({
+    ...row,
+    currency,
+    status: "planned",
+    paidAmountMinor: null,
+    paidAt: null,
+    autoDebited: false,
+    needsCheck: false,
+    receiptId: null,
+    nextDueDate: nextDue,
+    instances: [
+      ...(row.instances ?? []).filter((item) => item.dateKey !== due),
+      {
+        dateKey: due,
+        status: instance.status,
+        paidAmountMinor: instance.status === "paid" ? instance.paidAmountMinor : null,
+        paidAt: instance.status === "paid" ? new Date().toISOString() : null,
+        autoDebited: instance.status === "paid" ? instance.autoDebited : false,
+        receiptId: instance.status === "paid" ? instance.receiptId : null,
+      },
+    ],
+  }, currency);
+}
+
+export function skipPlannedSpendInstance(state: AppState, spendId: string): AppState {
+  const row = (state.plannedSpends ?? []).find((item) => item.id === spendId);
+  if (!row || !plannedRepeats(row)) return state;
+  const next = advancePlannedInstance(row, { status: "skipped", paidAmountMinor: null, autoDebited: false, receiptId: null }, state.settings.currency);
+  if (!next) return state;
+  return { ...state, plannedSpends: state.plannedSpends.map((item) => (item.id === spendId ? next : item)) };
 }
 
 export function completePlannedSpendWithoutDebit(state: AppState, spendId: string): AppState {
   const row = (state.plannedSpends ?? []).find((item) => item.id === spendId);
-  if (!row || row.status === "paid") return state;
+  if (!row || (!plannedRepeats(row) && row.status === "paid")) return state;
   if (row.amountMinor != null && row.amountMinor > 0) return state;
+  if (plannedRepeats(row)) {
+    const next = advancePlannedInstance(row, { status: "paid", paidAmountMinor: null, autoDebited: false, receiptId: null }, state.settings.currency);
+    if (!next) return state;
+    return { ...state, plannedSpends: state.plannedSpends.map((item) => (item.id === spendId ? next : item)) };
+  }
   return {
     ...state,
     plannedSpends: state.plannedSpends.map((item) =>
@@ -1701,9 +1762,14 @@ export function completePlannedSpendWithoutDebit(state: AppState, spendId: strin
 
 export function markPlannedSpendPaid(state: AppState, spendId: string, amountMinor?: number, receiptId?: string | null): AppState {
   const row = (state.plannedSpends ?? []).find((item) => item.id === spendId);
-  if (!row || row.status === "paid") return state;
+  if (!row || (!plannedRepeats(row) && row.status === "paid")) return state;
   const minor = amountMinor == null ? row.amountMinor : Math.max(0, Math.round(amountMinor));
   if (minor == null || !Number.isFinite(minor) || minor <= 0) return state;
+  if (plannedRepeats(row)) {
+    const next = advancePlannedInstance(row, { status: "paid", paidAmountMinor: minor, autoDebited: false, receiptId: receiptId ?? null }, state.settings.currency);
+    if (!next) return state;
+    return { ...state, plannedSpends: state.plannedSpends.map((item) => (item.id === spendId ? next : item)) };
+  }
   return {
     ...state,
     plannedSpends: state.plannedSpends.map((item) =>
@@ -1726,10 +1792,15 @@ export function closePlannedSpendWithReceipt(state: AppState, spendId: string, r
   const row = (state.plannedSpends ?? []).find((item) => item.id === spendId);
   const receipt = state.receipts.find((item) => item.id === receiptId);
   if (!row || !receipt) return state;
-  if (row.status === "paid" && row.receiptId === receiptId) return state;
-  if (row.status === "paid") return state;
+  if (!plannedRepeats(row) && row.status === "paid" && row.receiptId === receiptId) return state;
+  if (!plannedRepeats(row) && row.status === "paid") return state;
   const minor = toMinor(receiptAmountToBase(receipt.items.reduce((sum, item) => sum + item.paidUnit * item.quantity, 0) + receipt.taxAmount, receipt, row.currency), row.currency);
   if (!Number.isFinite(minor) || minor <= 0) return state;
+  if (plannedRepeats(row)) {
+    const next = advancePlannedInstance(row, { status: "paid", paidAmountMinor: minor, autoDebited: false, receiptId }, state.settings.currency);
+    if (!next) return state;
+    return { ...state, plannedSpends: state.plannedSpends.map((item) => (item.id === spendId ? next : item)) };
+  }
   return {
     ...state,
     plannedSpends: state.plannedSpends.map((item) =>
@@ -1752,7 +1823,20 @@ export function applyDueAutoDebits(state: AppState, now = Date.now()): AppState 
   const today = dayKey(new Date(now));
   let changed = false;
   const plannedSpends = (state.plannedSpends ?? []).map((row) => {
-    if (row.status === "paid" || !row.autoDebit || row.amountMinor == null || row.amountMinor <= 0 || row.dateKey > today) return row;
+    if (plannedRepeats(row)) {
+      if (!plannedAutoPay(row) || row.amountMinor == null || row.amountMinor <= 0) return row;
+      let current = row;
+      for (let step = 0; step < 36; step += 1) {
+        const due = plannedDueKey(current);
+        if (due > today) break;
+        const next = advancePlannedInstance(current, { status: "paid", paidAmountMinor: current.amountMinor, autoDebited: true, receiptId: null }, state.settings.currency);
+        if (!next) break;
+        current = next;
+        changed = true;
+      }
+      return current;
+    }
+    if (row.status === "paid" || !plannedAutoPay(row) || row.amountMinor == null || row.amountMinor <= 0 || row.dateKey > today) return row;
     changed = true;
     return {
       ...row,
@@ -1770,7 +1854,22 @@ export function applyDueAutoDebits(state: AppState, now = Date.now()): AppState 
 
 export function unmarkPlannedSpendPaid(state: AppState, spendId: string): AppState {
   const row = (state.plannedSpends ?? []).find((item) => item.id === spendId);
-  if (!row || row.status !== "paid") return state;
+  if (!row) return state;
+  if (plannedRepeats(row)) {
+    const last = [...(row.instances ?? [])].reverse().find((item) => item.status === "paid");
+    if (!last) return state;
+    const next = sanitizePlannedSpend({
+      ...row,
+      currency: state.settings.currency,
+      status: "planned",
+      nextDueDate: last.dateKey,
+      needsCheck: true,
+      instances: (row.instances ?? []).filter((item) => item.dateKey !== last.dateKey),
+    }, state.settings.currency);
+    if (!next) return state;
+    return { ...state, plannedSpends: state.plannedSpends.map((item) => (item.id === spendId ? next : item)) };
+  }
+  if (row.status !== "paid") return state;
   return {
     ...state,
     plannedSpends: state.plannedSpends.map((item) =>

@@ -79,10 +79,18 @@ export function PeriodPanel({
   const spendMarks = useMemo(() => {
     const map = new Map<string, { plan: number; paid: number }>();
     for (const row of state.plannedSpends ?? []) {
-      const prev = map.get(row.dateKey) ?? { plan: 0, paid: 0 };
+      for (const instance of row.instances ?? []) {
+        if (instance.status !== "paid") continue;
+        const prev = map.get(instance.dateKey) ?? { plan: 0, paid: 0 };
+        prev.paid += 1;
+        map.set(instance.dateKey, prev);
+      }
+      const due = row.nextDueDate || row.dateKey;
+      if ((row.instances ?? []).some((item) => item.dateKey === due)) continue;
+      const prev = map.get(due) ?? { plan: 0, paid: 0 };
       if (row.status === "paid") prev.paid += 1;
       else prev.plan += 1;
-      map.set(row.dateKey, prev);
+      map.set(due, prev);
     }
     return map;
   }, [state.plannedSpends]);

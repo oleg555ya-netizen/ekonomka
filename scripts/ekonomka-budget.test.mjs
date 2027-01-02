@@ -128,6 +128,11 @@ test("home budget card renders the upcoming-bills bar and drops duplicate spent 
   assert.match(source, /tone="primary"/);
   assert.equal(source.includes('t("home.freeFact")'), false);
   assert.equal(source.includes('t("home.freeCart")'), false);
+  assert.equal(source.includes('t("home.freeResult")'), false);
+  assert.match(source, /t\("home.freeBillsHint"\)/);
+  assert.match(source, /t\("home.mandatoryHint"\)/);
+  assert.equal(i18n.translate("ru", "home.freeBillsHint").includes("запланированные траты"), true);
+  assert.equal(i18n.translate("ru", "home.mandatoryHint").includes("факт"), true);
   assert.equal(i18n.translate("ru", "home.freeBills"), "Предстоящие обязательные платежи");
   assert.equal(i18n.translate("ru", "home.spentHint"), "Потрачено за период");
   assert.equal(i18n.translate("ru", "home.cartHint"), "Запланировано в корзине");
@@ -140,7 +145,9 @@ test("home budget card replaces the unpaid-forecast dash with a green remainder 
   assert.match(source, /bg-primary-soft/);
   assert.match(source, /t\("home.forecastRemain"\)/);
   assert.match(source, /formatMoney\(snap\.forecastRemain, state\.settings\.currency\)/);
-  assert.equal(i18n.translate("ru", "home.forecastRemain"), "Прогнозный остаток");
+  assert.equal(i18n.translate("ru", "home.forecastRemain"), "Прогнозированный остаток");
+  assert.match(source, /t\("home.forecastHint"\)/);
+  assert.equal(i18n.translate("ru", "home.forecastHint").includes("корзина"), true);
   assert.equal(i18n.translate("ru", "home.forecastMark").includes("—"), true);
 
   let state = blank();
