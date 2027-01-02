@@ -575,9 +575,6 @@ export function HomeView() {
             {t("home.planShort")}
           </button>
         </div>
-        {radar.cartBlocker > 0 ? (
-          <p className="min-w-0 text-sm font-bold break-words">{t(`home.hintNoPrice.${countForm(radar.cartBlocker, getLanguage())}`, { count: radar.cartBlocker })}</p>
-        ) : null}
         {radar.clear ? <p className="text-sm text-muted">{t("home.radarClear")}</p> : null}
         {(radarOpen ? todayRadar(state, now, 99, stockAlert).rows : radar.rows).map((item) =>
           item.kind === "bill" ? (
