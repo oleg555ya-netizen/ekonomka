@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { extraMessages } from "./i18n-extra";
 import { specMessages } from "./i18n-spec";
 import { billingMessages } from "./i18n-billing";
+import { incomeMessages } from "./i18n-income";
 import { catalogMessages } from "./quick-catalog";
 import { EUROPE_LOCALES } from "./europe";
 import { canonicalCityId, cityNamePatch } from "./city-names";
@@ -1688,8 +1689,8 @@ const extraPatch: Record<string, Record<string, string>> = {
   cs: { "common.ad": "Reklama", "home.closes": "Období končí dnes", "home.nothingLow": "Nic nedochází.", "home.noneFinished": "Zatím nic nedošlo.", "cal.carry": "Převést neutracené peníze", "cal.on": "Zap.", "cal.off": "Vyp.", "sheet.typeCode": "Nebo zadejte kód", "sheet.backCart": "Zpět do košíku", "sheet.bankCard": "Bankovní karta", "sheet.receipt": "Dát na účtenku", "barcode.code": "Kód {format}", "barcode.linear": "Čárový kód {format}", "barcode.standin": "Zobrazeno jako QR, protože tento prohlížeč nekreslí {format}. Číslo níže je přesné.", "error.title": "Něco se pokazilo", "error.fallback": "Došlo k neočekávané chybě. Obnovte stránku.", "sync.local": "na tomto zařízení", "sync.saved": "uloženo", "sync.offline": "offline" },
   nl: { "common.ad": "Advertentie", "home.closes": "De periode sluit vandaag", "home.nothingLow": "Er raakt niets op.", "home.noneFinished": "Er is nog niets op.", "cal.carry": "Ongebruikt geld meenemen", "cal.on": "Aan", "cal.off": "Uit", "sheet.typeCode": "Of typ een code", "sheet.backCart": "Terug naar de mand", "sheet.bankCard": "Bankkaart", "sheet.receipt": "Op de bon zetten", "barcode.code": "{format}-code", "barcode.linear": "{format}-streepjescode", "barcode.standin": "Getoond als QR omdat deze browser {format} niet tekent. Het nummer eronder klopt.", "error.title": "Er ging iets mis", "error.fallback": "Er is een onverwachte fout opgetreden. Vernieuw de pagina.", "sync.local": "op dit apparaat", "sync.saved": "opgeslagen", "sync.offline": "offline" } };
 
-const enMerged = { ...en, ...categoryLabels.en, ...specMessages.en, ...billingMessages.en, ...catalogMessages("en"), ...countryNamePatch.en, ...cityNamePatch.en };
-const ukMerged = { ...uk, ...categoryLabels.uk, ...specMessages.uk, ...billingMessages.uk, ...catalogMessages("uk"), ...countryNamePatch.uk, ...cityNamePatch.uk };
+const enMerged = { ...en, ...categoryLabels.en, ...specMessages.en, ...billingMessages.en, ...incomeMessages.en, ...catalogMessages("en"), ...countryNamePatch.en, ...cityNamePatch.en };
+const ukMerged = { ...uk, ...categoryLabels.uk, ...specMessages.uk, ...billingMessages.uk, ...incomeMessages.uk, ...catalogMessages("uk"), ...countryNamePatch.uk, ...cityNamePatch.uk };
 
 export const messages: Record<string, Record<string, string>> = {
   en: enMerged,
@@ -1699,7 +1700,7 @@ export const messages: Record<string, Record<string, string>> = {
   ...Object.fromEntries(
     Object.entries(extraMessages).map(([lang, table]) => [
       lang,
-      { ...table, ...(extraPatch[lang] ?? {}), ...(categoryLabels[lang] ?? {}), ...(specMessages[lang] ?? {}), ...(billingMessages[lang] ?? {}), ...catalogMessages(lang), ...(countryNamePatch[lang] ?? {}), ...(cityNamePatch[lang] ?? {}) },
+      { ...table, ...(extraPatch[lang] ?? {}), ...(categoryLabels[lang] ?? {}), ...(specMessages[lang] ?? {}), ...(billingMessages[lang] ?? {}), ...(incomeMessages[lang] ?? incomeMessages.en), ...catalogMessages(lang), ...(countryNamePatch[lang] ?? {}), ...(cityNamePatch[lang] ?? {}) },
     ]),
   ),
   ...Object.fromEntries(

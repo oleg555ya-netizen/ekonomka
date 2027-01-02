@@ -3,6 +3,7 @@ import { levToEuro, periodContaining } from "./money";
 import { sanitizePlannedSpends } from "./planned";
 import { sanitizeRecurringState } from "./recurring";
 import { migrateConsents } from "./consents";
+import { sanitizeActualIncomes, sanitizeExpectedIncomes } from "./income";
 import { SPEND_IDS, type AppState, type Category, type CurrencyCode, type CustomCategory, type LastFix, type Settings, type SpendId } from "./types";
 
 export const DEFAULT_RADIUS_METERS = 10_000;
@@ -200,6 +201,8 @@ export function upgradeState(input: AppState): AppState {
     recurringFacts: recurring.recurringFacts,
     billCategories: recurring.billCategories,
     plannedSpends: sanitizePlannedSpends({ ...cleaned, settings: { ...cleaned.settings, currency: cleaned.settings.currency } }),
+    actualIncomes: sanitizeActualIncomes(input.actualIncomes, cleaned.settings.currency),
+    expectedIncomes: sanitizeExpectedIncomes(input.expectedIncomes, cleaned.settings.currency),
     categories: withCategories(input.categories),
     settings: {
       ...settings,

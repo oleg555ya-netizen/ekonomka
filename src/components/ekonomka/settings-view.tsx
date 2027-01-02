@@ -11,7 +11,7 @@ import { ensureHouseholdPlan, joinHouseholdPlan } from "@/lib/ekonomka/household
 import { acceptPrivacy, rememberPlace, setConsents, setHouseholdName, setLanguage, setNotify, togglePreferred, toggleSpendVisible } from "@/lib/ekonomka/mutate";
 import { categoryIconName, categoryName } from "@/lib/ekonomka/categories";
 import { CORE_SPEND, MORE_SPEND } from "@/lib/ekonomka/types";
-import { applyImportedConsents, importedConsentRecord, keepLocalConsents, parseImportedBackup } from "@/lib/ekonomka/backup";
+import { applyImportedConsents, importedConsentRecord, keepLocalConsents, mergeImportedIncomes, parseImportedBackup } from "@/lib/ekonomka/backup";
 import { consentChoiceOf } from "@/lib/ekonomka/consents";
 import { buildSeed } from "@/lib/ekonomka/seed";
 import { proTestSwitcherEnabled, resolveAccess, setTestTier } from "@/lib/ekonomka/upgrade";
@@ -91,7 +91,7 @@ export function SettingsView() {
         && (incoming.location !== local.location || incoming.storageAndCookies !== local.storageAndCookies || incoming.dataProcessing !== local.dataProcessing),
       );
       const applyFile = differs && window.confirm(t("consent.importAsk"));
-      replace(applyFile && incoming ? applyImportedConsents(next, incoming) : keepLocalConsents(next, state));
+      replace(mergeImportedIncomes(applyFile && incoming ? applyImportedConsents(next, incoming) : keepLocalConsents(next, state), state));
       toast(t("set.importOk"));
     } catch {
       toast(t("set.importBad"));
@@ -357,6 +357,7 @@ export function SettingsView() {
       <SubscriptionPanel />
       <section className="grid gap-2">
         <h2 className="font-display text-2xl">{t("set.data")}</h2>
+        <Link to="/income" className={btnSecondary}>{t("inc.open")}</Link>
         <p className="text-sm text-muted">{mode === "user" ? t("set.signedIn", { sync: t(`sync.${sync}`) }) : t("set.guest")}</p>
         <button type="button" className={btnSecondary} onClick={exportCsv}>
           {t("set.exportCsv")}

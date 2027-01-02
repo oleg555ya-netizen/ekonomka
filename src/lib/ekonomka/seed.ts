@@ -213,6 +213,8 @@ export function buildSeed(options: SeedOptions = {}): AppState {
     recurringFacts: [],
     billCategories: [],
     plannedSpends: [],
+    actualIncomes: [],
+    expectedIncomes: [],
   };
   return state;
 }

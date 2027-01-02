@@ -345,6 +345,40 @@ export type AppState = {
   recurringFacts: RecurringFact[];
   billCategories: BillCategory[];
   plannedSpends: PlannedSpend[];
+  actualIncomes: ActualIncome[];
+  expectedIncomes: ExpectedIncome[];
+};
+
+export type IncomeBudgetLink = "none" | "allocated";
+
+export type ActualIncome = {
+  id: string;
+  amountMinor: number;
+  currency: CurrencyCode;
+  dateKey: string;
+  categoryId: string;
+  customCategory: string | null;
+  source: string;
+  note: string;
+  budgetLink: IncomeBudgetLink;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ExpectedIncome = {
+  id: string;
+  amountMinor: number;
+  currency: CurrencyCode;
+  monthKey: string;
+  dayHint: number | null;
+  categoryId: string;
+  customCategory: string | null;
+  source: string;
+  note: string;
+  budgetLink: IncomeBudgetLink;
+  realized: boolean;
+  createdAt: string;
+  updatedAt: string;
 };
 
 export type BillCategory = {
