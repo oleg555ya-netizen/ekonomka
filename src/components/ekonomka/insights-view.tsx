@@ -15,10 +15,11 @@ import { PeriodPanel } from "./calendar";
 import { useSheet } from "./sheet-context";
 import { CategoryMark } from "./category-mark";
 import { PageHeader, chipOff, chipOn } from "./ui";
+import { IncomeInsights, IncomeReconcileLine } from "./income-insights";
 
 const COLORS = ["var(--color-chart-1)", "var(--color-chart-2)", "var(--color-chart-3)", "var(--color-chart-4)", "var(--color-chart-5)"];
 
-const ANALYTICS_TABS = ["category", "store", "savings", "card"] as const;
+const ANALYTICS_TABS = ["category", "store", "savings", "card", "income"] as const;
 type AnalyticsTab = (typeof ANALYTICS_TABS)[number];
 
 const TAB_LABEL: Record<AnalyticsTab, string> = {
@@ -26,6 +27,7 @@ const TAB_LABEL: Record<AnalyticsTab, string> = {
   store: "ins.byShop",
   savings: "ins.savedByShop",
   card: "ins.byCard",
+  income: "inc.title",
 };
 
 function listName(products: { id: string; name: string }[], id: string, t: (key: string) => string) {
@@ -270,6 +272,7 @@ export function InsightsView() {
               ) : null}
             </div>
           ) : null}
+          {tab === "income" ? <IncomeInsights /> : null}
           {tab === "card" ? (
             cards.length === 0 ? (
               <p className="text-sm text-muted">{t("ins.noSpend")}</p>
@@ -380,6 +383,7 @@ export function InsightsView() {
         <p className="mt-2 font-bold">{t("ins.periodFact")} · {formatMoney(fromCents(visibleSpendCents, state.settings.currency), state.settings.currency)}</p>
         <p className="mt-2 text-sm text-muted">{t("money.hideNote")}</p>
       </section>
+      <IncomeReconcileLine />
       <section className="rounded-card bg-accent-soft p-4">
         <h2 className="font-display text-2xl">{t("ins.inflation")}</h2>
         {isProActive(state.settings) ? (

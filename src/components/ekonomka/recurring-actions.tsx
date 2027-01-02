@@ -147,9 +147,10 @@ export function RecurringIcsButton({ rows }: { rows: RecurringOccurrence[] }) {
   );
 }
 
-export function RecurringLine({ row }: { row: RecurringOccurrence }) {
+export function RecurringLine({ row, showSeries = false }: { row: RecurringOccurrence; showSeries?: boolean }) {
   const { state } = useCart();
   const t = useT();
+  const series = showSeries && row.payment.interval !== "once" ? t(`bill.interval.${row.payment.interval}`) : "";
   return (
     <div className="grid gap-2 rounded-2xl border border-line bg-paper px-3 py-2">
       <div className="flex items-baseline justify-between gap-3">
@@ -157,6 +158,7 @@ export function RecurringLine({ row }: { row: RecurringOccurrence }) {
           <p className="font-bold break-words">{row.payment.title}</p>
           <p className="text-sm text-muted">
             {billKindLabel(state, row.payment, t)}
+            {series ? ` · ${series}` : ""}
             {row.checkBeforeCharge ? ` · ${t("bill.checkShort")}` : ""}
             {row.postponed ? ` · ${t("bill.postponedShort")}` : ""}
           </p>

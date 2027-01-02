@@ -183,6 +183,14 @@ export type Settings = {
   consentCookiesAt: string | null;
   consentData: boolean;
   consentDataAt: string | null;
+  consents: {
+    version: 1;
+    location: boolean;
+    storageAndCookies: boolean;
+    dataProcessing: boolean;
+    updatedAt: string | null;
+    source: "onboarding" | "settings" | "import" | null;
+  };
   subscriptionInterval: "month" | "year" | null;
   subscriptionPeriodEnd: string | null;
   subscriptionStatus: "none" | "active" | "trialing" | "canceled" | "past_due";
@@ -337,6 +345,40 @@ export type AppState = {
   recurringFacts: RecurringFact[];
   billCategories: BillCategory[];
   plannedSpends: PlannedSpend[];
+  actualIncomes: ActualIncome[];
+  expectedIncomes: ExpectedIncome[];
+};
+
+export type IncomeBudgetLink = "none" | "allocated";
+
+export type ActualIncome = {
+  id: string;
+  amountMinor: number;
+  currency: CurrencyCode;
+  dateKey: string;
+  categoryId: string;
+  customCategory: string | null;
+  source: string;
+  note: string;
+  budgetLink: IncomeBudgetLink;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ExpectedIncome = {
+  id: string;
+  amountMinor: number;
+  currency: CurrencyCode;
+  monthKey: string;
+  dayHint: number | null;
+  categoryId: string;
+  customCategory: string | null;
+  source: string;
+  note: string;
+  budgetLink: IncomeBudgetLink;
+  realized: boolean;
+  createdAt: string;
+  updatedAt: string;
 };
 
 export type BillCategory = {
@@ -347,12 +389,24 @@ export type BillCategory = {
 
 export type PlannedSpendStatus = "planned" | "paid";
 
+export type RepeatInterval = "none" | "monthly" | "quarterly" | "yearly";
+
+export type PlannedSpendInstance = {
+  dateKey: string;
+  status: "paid" | "skipped";
+  paidAmountMinor: number | null;
+  paidAt: string | null;
+  autoDebited?: boolean;
+  receiptId?: string | null;
+};
+
 export type PlannedSpend = {
   id: string;
   title: string;
   /** Null means the amount is still unknown and must not enter the budget as 0. */
   amountMinor: number | null;
   currency: CurrencyCode;
+  /** Anchor date: the first or nearest payment. */
   dateKey: string;
   status: PlannedSpendStatus;
   paidAmountMinor: number | null;
@@ -360,9 +414,13 @@ export type PlannedSpend = {
   createdAt: string;
   categoryId?: string;
   autoDebit?: boolean;
+  autoPay?: boolean;
   autoDebited?: boolean;
   needsCheck?: boolean;
   receiptId?: string | null;
+  repeatInterval?: RepeatInterval;
+  nextDueDate?: string;
+  instances?: PlannedSpendInstance[];
 };
 
 export type RecurringPayment = {

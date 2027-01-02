@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { register } from "node:module";
 import test from "node:test";
 
@@ -23,6 +24,8 @@ const analytics = await import("../src/lib/ekonomka/analytics.ts");
 const mutate = await import("../src/lib/ekonomka/mutate.ts");
 const money = await import("../src/lib/ekonomka/money.ts");
 const planned = await import("../src/lib/ekonomka/planned.ts");
+const recurring = await import("../src/lib/ekonomka/recurring.ts");
+const spendCategory = await import("../src/lib/ekonomka/spend-category.ts");
 const low = await import("../src/lib/ekonomka/running-low.ts");
 const i18n = await import("../src/lib/ekonomka/i18n.ts");
 
@@ -52,6 +55,7 @@ test("budget tasks keep an amountless event off free and show the unset mark", (
     autoDebit: false,
   });
   assert.equal(i18n.translate("ru", "home.hintsTitle"), "Задачи бюджета");
+  assert.equal(i18n.translate("ru", "home.autoDebit"), "Автоплатежи");
   assert.equal(i18n.translate("ru", "home.amountUnset"), "сумма не указана");
   assert.equal(state.plannedSpends.length, 1);
   assert.equal(state.plannedSpends[0].amountMinor, null);
@@ -205,4 +209,136 @@ test("budget tasks raise a stock signal only when remaining stock is at most 20%
   const withCart = planned.todayRadar(cart, now, 3, low.stockBudgetAlertCount(cart, now));
   assert.equal(withCart.cartBlocker, 1);
   assert.equal(withCart.stockAlert, 1);
+});
+
+test("auto-pay repeat clamps month ends and advances the next instance", () => {
+  assert.equal(i18n.translate("ru", "home.autoDebit"), "Автоплатежи");
+  assert.equal(planned.nextRepeatDate("2026-12-31", "2026-12-31", "quarterly"), "2027-03-31");
+  assert.equal(planned.nextRepeatDate("2026-12-31", "2027-03-31", "quarterly"), "2027-06-30");
+  assert.equal(planned.nextRepeatDate("2026-12-31", "2027-06-30", "quarterly"), "2027-09-30");
+  assert.equal(planned.nextRepeatDate("2026-12-31", "2027-09-30", "quarterly"), "2027-12-31");
+  assert.equal(planned.nextRepeatDate("2026-01-31", "2026-01-31", "monthly"), "2026-02-28");
+  assert.equal(planned.nextRepeatDate("2024-01-31", "2024-01-31", "monthly"), "2024-02-29");
+  assert.equal(planned.nextRepeatDate("2026-12-31", "2026-12-31", "none"), null);
+
+  let state = blank();
+  state = mutate.addPlannedSpend(state, {
+    title: "Страховка",
+    amountMinor: 4000,
+    currency: state.settings.currency,
+    dateKey: "2026-12-31",
+    categoryId: "utilities",
+    autoPay: true,
+    autoDebit: true,
+    repeatInterval: "quarterly",
+    nextDueDate: "2026-12-31",
+  });
+  const series = state.plannedSpends[0];
+  assert.equal(series.autoPay, true);
+  assert.equal(series.repeatInterval, "quarterly");
+  assert.equal(series.status, "planned");
+  const future = planned.plannedSpendNotice(series, "2026-12-29");
+  assert.equal(future.overdue, false);
+  assert.equal(future.soonDays, 2);
+  const past = planned.plannedSpendNotice(series, "2027-01-02");
+  assert.equal(past.overdue, true);
+  assert.equal(series.status, "planned");
+
+  state = mutate.markPlannedSpendPaid(state, series.id);
+  assert.equal(state.plannedSpends[0].status, "planned");
+  assert.equal(state.plannedSpends[0].nextDueDate, "2027-03-31");
+  assert.equal(state.plannedSpends[0].instances[0].dateKey, "2026-12-31");
+  assert.equal(state.plannedSpends[0].instances[0].status, "paid");
+  const afterPay = planned.plannedSpendNotice(state.plannedSpends[0], "2027-01-02");
+  assert.equal(afterPay.overdue, false);
+
+  state = mutate.skipPlannedSpendInstance(state, series.id);
+  assert.equal(state.plannedSpends[0].nextDueDate, "2027-06-30");
+  assert.equal(state.plannedSpends[0].instances[1].status, "skipped");
+  assert.equal(state.plannedSpends[0].status, "planned");
+});
+
+test("spend titles pick a category on word boundaries and a saved rule wins", () => {
+  assert.equal(spendCategory.suggestSpendCategory("мыло", {}), "household");
+  assert.equal(spendCategory.suggestSpendCategory("Стиральный порошок", {}), "household");
+  assert.equal(spendCategory.suggestSpendCategory("СТО", {}), "transport");
+  assert.equal(spendCategory.suggestSpendCategory("замена масла", {}), "transport");
+  assert.equal(spendCategory.suggestSpendCategory("мыльный пузырь", {}), null);
+  assert.equal(spendCategory.suggestSpendCategory("мыло", { "мыло": "beauty" }), "beauty");
+  const home = awaitSource();
+  assert.equal(home.includes('t("home.openCart")'), false);
+  const sheet = readFileSync(new URL("../src/components/ekonomka/spend-plan-sheet.tsx", import.meta.url), "utf8");
+  assert.match(sheet, /suggestSpendCategory/);
+  assert.match(sheet, /rememberSpendCategory/);
+  assert.match(sheet, /aria-expanded=\{categoryOpen\}/);
+  assert.match(sheet, /categoryOpen \?/);
+});
+
+function awaitSource() {
+  return readFileSync(new URL("../src/components/ekonomka/home-view.tsx", import.meta.url), "utf8");
+}
+
+test("home forecast, stock hints and series postpone stay distinct", () => {
+  const home = awaitSource();
+  assert.equal(i18n.translate("ru", "home.forecastRemain"), "Прогнозированный остаток");
+  assert.match(home, /t\("home.forecastHint"\)/);
+  assert.match(home, /t\("home.stockAlertHint"\)/);
+  assert.match(home, /t\("home.runningLowHint"\)/);
+  assert.match(home, /showSeries/);
+  assert.equal(i18n.translate("ru", "home.stockAlertHint").includes("Порог остатка"), true);
+  assert.equal(i18n.translate("ru", "home.runningLowHint").includes("сроку и расходу"), true);
+
+  let state = blank();
+  state = mutate.addPlannedSpend(state, {
+    title: "Аренда",
+    amountMinor: 50000,
+    currency: state.settings.currency,
+    dateKey: "2026-12-15",
+    categoryId: "utilities",
+    autoDebit: false,
+    repeatInterval: "monthly",
+    nextDueDate: "2026-12-15",
+  });
+  const series = state.plannedSpends[0];
+  assert.equal(planned.plannedSpendNotice(series, "2027-01-02").overdue, true);
+  state = mutate.postponePlannedSpend(state, series.id, "2027-01-05");
+  assert.equal(state.plannedSpends[0].dateKey, "2026-12-15");
+  assert.equal(state.plannedSpends[0].nextDueDate, "2027-01-05");
+  assert.equal(state.plannedSpends[0].status, "planned");
+  const moved = planned.plannedSpendNotice(state.plannedSpends[0], "2027-01-02");
+  assert.equal(moved.dueKey, "2027-01-05");
+  assert.equal(moved.overdue, false);
+
+  state = blank();
+  state = mutate.addRecurringPayment(state, {
+    title: "Аренда",
+    kind: "rent",
+    amountMinor: 50000,
+    isVariableAmount: false,
+    currency: state.settings.currency,
+    interval: "monthly",
+    dayOfMonth: 15,
+    anchorDate: "2026-12-15",
+    intervalDays: 30,
+    walletCardId: null,
+    bankId: null,
+    remindDaysBefore: 3,
+    checkBeforeCharge: false,
+    remainingPayments: null,
+    endDate: null,
+    status: "active",
+  });
+  const payment = state.recurringPayments[0];
+  const before = planned.todayRadar(state, Date.parse("2027-01-02T12:00:00"), 9, 0);
+  const rentBefore = before.rows.find((row) => row.kind === "bill" && row.title === "Аренда");
+  assert.equal(Boolean(rentBefore?.overdue), true);
+  state = mutate.postponeRecurringTo(state, payment.id, "2026-12-15", "2027-01-05");
+  const after = planned.todayRadar(state, Date.parse("2027-01-02T12:00:00"), 9, 0);
+  const rentAfter = after.rows.find((row) => row.kind === "bill" && row.title === "Аренда" && row.dueKey === "2027-01-05");
+  assert.equal(Boolean(rentAfter), true);
+  assert.equal(rentAfter.overdue, false);
+  assert.equal(after.rows.some((row) => row.kind === "bill" && row.title === "Аренда" && row.overdue), false);
+  const occurrence = recurring.upcomingOccurrences(state, new Date("2027-01-02T12:00:00"), 7).find((row) => row.payment.id === payment.id);
+  assert.equal(occurrence?.dueKey, "2027-01-05");
+  assert.equal(occurrence?.periodKey, "2026-12-15");
 });

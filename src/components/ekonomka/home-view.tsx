@@ -11,9 +11,9 @@ import { radarScopeOf, readRadarPool, visibleRadarOffers, type RadarOffer } from
 import { radiusMetersOf } from "@/lib/ekonomka/upgrade";
 import { useCart } from "@/lib/ekonomka/context";
 import { round2, toCents } from "@/lib/ekonomka/ids";
-import { acceptRollover, applyDueAutoDebits, completePlannedSpendWithoutDebit, declineRollover, deletePlannedSpend, hideRunningLow, markPlannedSpendPaid, postponePlannedSpend, postponeRunningLow, removeProductFromCart, unmarkPlannedSpendPaid } from "@/lib/ekonomka/mutate";
+import { acceptRollover, applyDueAutoDebits, completePlannedSpendWithoutDebit, declineRollover, deletePlannedSpend, hideRunningLow, markPlannedSpendPaid, postponePlannedSpend, postponeRunningLow, removeProductFromCart, skipPlannedSpendInstance, unmarkPlannedSpendPaid } from "@/lib/ekonomka/mutate";
 import { convertMinor, dayKey, formatDate, formatMoney, formatNearbyDistance, formatRadius, fromMinor, parseDayKey, prefersMetricDistance, startOfDay, toMinor } from "@/lib/ekonomka/money";
-import { plannedAmountMinor, plannedSpendWindowMinor, todayRadar } from "@/lib/ekonomka/planned";
+import { plannedAmountMinor, plannedRepeats, plannedSpendWindowMinor, todayRadar } from "@/lib/ekonomka/planned";
 import { formatMinor, periodMandatoryMinor, reminderOccurrences, upcomingOccurrences } from "@/lib/ekonomka/recurring";
 import { forecastFor, purchasesOf } from "@/lib/ekonomka/predict";
 import { countForm, dealsCountText, getLanguage, useT } from "@/lib/ekonomka/i18n";
@@ -156,36 +156,57 @@ function StockLine({
 
 function SpendRadarLine({
   spend,
+  dueKey,
   overdue,
+  soonDays,
   onEdit,
   onScan,
 }: {
-  spend: { id: string; title: string; amountMinor: number | null; currency: Parameters<typeof formatMoney>[1]; dateKey: string; status: string; autoDebited?: boolean; needsCheck?: boolean };
+  spend: { id: string; title: string; amountMinor: number | null; currency: Parameters<typeof formatMoney>[1]; dateKey: string; status: string; autoDebited?: boolean; needsCheck?: boolean; repeatInterval?: "none" | "monthly" | "quarterly" | "yearly"; instances?: { autoDebited?: boolean; status?: string }[] };
+  dueKey: string;
   overdue: boolean;
+  soonDays: number | null;
   onEdit: () => void;
   onScan: () => void;
 }) {
   const { state, update } = useCart();
   const t = useT();
   const [move, setMove] = useState(false);
-  const [nextDate, setNextDate] = useState(spend.dateKey);
+  const [nextDate, setNextDate] = useState(dueKey);
   const amount = plannedAmountMinor(spend as Parameters<typeof plannedAmountMinor>[0]);
-  const paid = spend.status === "paid";
-  const day = parseDayKey(spend.dateKey);
+  const repeating = plannedRepeats(spend);
+  const paid = !repeating && spend.status === "paid";
+  const lastInstance = spend.instances?.at(-1);
+  const undoAuto = Boolean(spend.autoDebited) || Boolean(lastInstance?.status === "paid" && lastInstance.autoDebited);
+  const day = parseDayKey(dueKey);
+  const when = spend.needsCheck
+    ? t("home.needsCheck")
+    : paid
+      ? t("bill.paid")
+      : overdue
+        ? t("home.overdueSpend")
+        : soonDays === 0
+          ? t("home.dueToday")
+          : soonDays != null
+            ? t("home.dueInDays", { count: soonDays })
+            : day
+              ? formatDate(day, state.settings.region)
+              : dueKey;
   return (
     <div className="grid min-w-0 gap-2 rounded-2xl border border-line bg-paper px-3 py-2">
       <button type="button" className="flex min-w-0 items-baseline justify-between gap-3 text-left" onClick={onEdit}>
         <span className="min-w-0">
           <span className="block font-bold break-words">{spend.title}</span>
           <span className={`block text-sm ${overdue ? "font-bold text-alert" : "text-muted"}`}>
-            {spend.needsCheck ? t("home.needsCheck") : paid ? t("bill.paid") : overdue ? t("home.overdueSpend") : day ? formatDate(day, state.settings.region) : spend.dateKey}
+            {when}
+            {repeating ? ` · ${t(`bill.interval.${spend.repeatInterval === "quarterly" ? "quarterly" : spend.repeatInterval === "yearly" ? "yearly" : "monthly"}`)}` : ""}
           </span>
         </span>
         <span className="shrink-0 text-sm font-bold tabular-nums">
           {amount == null ? t("home.amountUnset") : formatMoney(fromMinor(amount, state.settings.currency), state.settings.currency)}
         </span>
       </button>
-      {paid && spend.autoDebited ? (
+      {undoAuto ? (
         <button
           type="button"
           className="inline-flex min-h-11 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink"
@@ -237,6 +258,18 @@ function SpendRadarLine({
           <button type="button" className="inline-flex min-h-11 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink" onClick={() => setMove((value) => !value)}>
             {t("bill.postponeShort")}
           </button>
+          {repeating ? (
+            <button
+              type="button"
+              className="inline-flex min-h-11 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink"
+              onClick={() => {
+                update((current) => skipPlannedSpendInstance(current, spend.id));
+                toast(t("bill.skipped"));
+              }}
+            >
+              {t("bill.skip")}
+            </button>
+          ) : null}
           <button
             type="button"
             className="inline-flex min-h-11 items-center justify-center rounded-full border border-line bg-card px-3 text-sm font-bold text-ink"
@@ -474,6 +507,7 @@ export function HomeView() {
               <span className="shrink-0 font-sans font-bold tabular-nums">{formatMoney(formatMinor(dueMinor, state.settings.currency), state.settings.currency)}</span>
             </span>
             <Meter amount={formatMinor(dueMinor, state.settings.currency)} total={snap.total} currency={state.settings.currency} tone="primary" label={t("home.meterPct", { pct: meterPct(formatMinor(dueMinor, state.settings.currency), snap.total, state.settings.currency) })} />
+            <p className="mt-1 text-sm leading-snug text-muted">{t("home.freeBillsHint")}</p>
           </div>
         </div>
         <p className={`mt-3 flex flex-wrap items-baseline gap-x-1.5 text-sm leading-snug ${snap.available < 0 ? "text-alert" : ""}`}>
@@ -481,18 +515,14 @@ export function HomeView() {
           <span aria-hidden="true" className="text-muted">·</span>
           <span>{t("home.dailyLimit", { amount: formatMoney(snap.daily, state.settings.currency) })}</span>
         </p>
-        <ul className="mt-3 grid gap-1 text-sm">
-          {snap.back > 0 ? (
+        {snap.back > 0 ? (
+          <ul className="mt-3 grid gap-1 text-sm">
             <li className="flex items-baseline justify-between gap-3">
               <span className="text-muted">{t("home.returnMoney")}</span>
               <span className="font-bold tabular-nums">{formatMoney(snap.back, state.settings.currency)}</span>
             </li>
-          ) : null}
-          <li className="flex items-baseline justify-between gap-3">
-            <span className="font-bold">{t("home.freeResult")}</span>
-            <span className={`font-bold tabular-nums ${snap.available < 0 ? "text-alert" : "text-primary"}`}>{formatMoney(snap.available, state.settings.currency)}</span>
-          </li>
-        </ul>
+          </ul>
+        ) : null}
         <p className="mt-2 flex min-h-11 items-center justify-between gap-3 rounded-2xl bg-primary-soft px-3 py-2 text-sm" data-budget-forecast="">
           <span className="flex min-w-0 items-center gap-2 font-bold text-primary">
             <span className="size-2 shrink-0 rounded-full bg-primary" aria-hidden="true" />
@@ -500,6 +530,7 @@ export function HomeView() {
           </span>
           <span className="shrink-0 font-bold tabular-nums text-primary">{formatMoney(snap.forecastRemain, state.settings.currency)}</span>
         </p>
+        <p className="mt-1 text-sm leading-snug text-muted">{t("home.forecastHint")}</p>
         {budgetPressure ? (
           <p className={`mt-2 text-sm font-bold ${snap.available < 0 ? "text-alert" : "text-ink"}`}>
             {snap.available < 0 ? t("home.budgetOver") : t("home.budgetTight")}
@@ -509,9 +540,12 @@ export function HomeView() {
           <p className="mt-2 text-sm font-bold text-primary">{t("home.returnMoney")} · {formatMoney(snap.back, state.settings.currency)}</p>
         ) : null}
         {mandatory.total > 0 ? (
-          <p className="mt-2 text-sm font-bold text-ink">
-            {t("bill.budgetLine")} · {t("bill.factShort")} {formatMoney(formatMinor(mandatory.paid, state.settings.currency), state.settings.currency)} · {t("bill.planShort")} {formatMoney(formatMinor(mandatory.due, state.settings.currency), state.settings.currency)}
-          </p>
+          <div className="mt-2 grid gap-1">
+            <p className="text-sm font-bold text-ink">
+              {t("bill.budgetLine")} · {t("bill.factShort")} {formatMoney(formatMinor(mandatory.paid, state.settings.currency), state.settings.currency)} · {t("bill.planShort")} {formatMoney(formatMinor(mandatory.due, state.settings.currency), state.settings.currency)}
+            </p>
+            <p className="text-sm leading-snug text-muted">{t("home.mandatoryHint")}</p>
+          </div>
         ) : null}
       </section>
       <section className="rounded-card bg-primary-soft p-4">
@@ -541,23 +575,17 @@ export function HomeView() {
             {t("home.planShort")}
           </button>
         </div>
-        {radar.cartBlocker > 0 ? (
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-            <p className="min-w-0 text-sm font-bold break-words">{t(`home.hintNoPrice.${countForm(radar.cartBlocker, getLanguage())}`, { count: radar.cartBlocker })}</p>
-            <Link to="/list" className="inline-flex min-h-11 items-center justify-center rounded-full border border-primary bg-primary-soft px-3 text-sm font-bold text-ink" onClick={() => setCartPane("list")}>
-              {t("home.openCart")}
-            </Link>
-          </div>
-        ) : null}
         {radar.clear ? <p className="text-sm text-muted">{t("home.radarClear")}</p> : null}
         {(radarOpen ? todayRadar(state, now, 99, stockAlert).rows : radar.rows).map((item) =>
           item.kind === "bill" ? (
-            <RecurringLine key={item.id} row={item.row} />
+            <RecurringLine key={item.id} row={item.row} showSeries />
           ) : (
             <SpendRadarLine
               key={item.id}
               spend={item.spend}
+              dueKey={item.dueKey}
               overdue={item.overdue}
+              soonDays={item.soonDays}
               onEdit={() => open({ id: "spend", date: item.spend.dateKey, spendId: item.spend.id })}
               onScan={() => open({ id: "purchase" })}
             />
@@ -574,7 +602,10 @@ export function HomeView() {
             className="flex min-h-11 min-w-0 items-center justify-between gap-2 rounded-2xl border border-line bg-paper px-3 py-2"
             onClick={() => setCartPane("stock")}
           >
-            <span className="min-w-0 text-sm font-bold break-words">{t(`home.stockAlert.${countForm(radar.stockAlert, getLanguage())}`, { count: radar.stockAlert })}</span>
+            <span className="min-w-0">
+              <span className="block text-sm font-bold break-words">{t(`home.stockAlert.${countForm(radar.stockAlert, getLanguage())}`, { count: radar.stockAlert })}</span>
+              <span className="mt-0.5 block text-sm leading-snug text-muted break-words">{t("home.stockAlertHint")}</span>
+            </span>
             <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
           </Link>
         ) : null}
@@ -643,6 +674,7 @@ export function HomeView() {
             </ul>
           )}
         </Ribbon>
+        <p className="text-sm leading-snug text-muted">{t("home.runningLowHint")}</p>
       </section>
 
       <section>

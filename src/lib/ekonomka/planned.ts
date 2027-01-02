@@ -1,7 +1,80 @@
 import { normalizeName } from "./ids";
-import { dayKey, parseDayKey, receiptAmountToBase, startOfDay, toMinor } from "./money";
+import { dayKey, daysInMonth, parseDayKey, receiptAmountToBase, startOfDay, toMinor } from "./money";
 import { upcomingOccurrences, type RecurringOccurrence } from "./recurring";
-import type { AppState, CurrencyCode, PlannedSpend, Receipt } from "./types";
+import type { AppState, CurrencyCode, PlannedSpend, PlannedSpendInstance, Receipt, RepeatInterval } from "./types";
+
+const REPEAT_INTERVALS = new Set<RepeatInterval>(["none", "monthly", "quarterly", "yearly"]);
+
+export function repeatIntervalOf(value: unknown): RepeatInterval {
+  return REPEAT_INTERVALS.has(value as RepeatInterval) ? (value as RepeatInterval) : "none";
+}
+
+export function plannedAutoPay(row: Pick<PlannedSpend, "autoPay" | "autoDebit">) {
+  return Boolean(row.autoPay ?? row.autoDebit);
+}
+
+export function plannedRepeats(row: Pick<PlannedSpend, "repeatInterval">) {
+  return repeatIntervalOf(row.repeatInterval) !== "none";
+}
+
+export function plannedDueKey(row: Pick<PlannedSpend, "dateKey" | "nextDueDate">) {
+  return row.nextDueDate && parseDayKey(row.nextDueDate) ? row.nextDueDate : row.dateKey;
+}
+
+function repeatMonths(interval: RepeatInterval) {
+  if (interval === "monthly") return 1;
+  if (interval === "quarterly") return 3;
+  if (interval === "yearly") return 12;
+  return 0;
+}
+
+/** Next date after `fromKey`, keeping the anchor day and clamping to the last day of the target month. */
+export function nextRepeatDate(anchorKey: string, fromKey: string, interval: RepeatInterval) {
+  const months = repeatMonths(interval);
+  const anchor = parseDayKey(anchorKey);
+  const from = parseDayKey(fromKey);
+  if (!months || !anchor || !from) return null;
+  const target = new Date(from.getFullYear(), from.getMonth() + months, 1);
+  const day = Math.min(anchor.getDate(), daysInMonth(target.getFullYear(), target.getMonth()));
+  return dayKey(new Date(target.getFullYear(), target.getMonth(), day));
+}
+
+export function plannedInstanceOn(row: PlannedSpend, dateKey: string) {
+  return (row.instances ?? []).find((item) => item.dateKey === dateKey) ?? null;
+}
+
+export function plannedDayDiff(fromKey: string, toKey: string) {
+  const from = parseDayKey(fromKey);
+  const to = parseDayKey(toKey);
+  if (!from || !to) return null;
+  return Math.round((to.getTime() - from.getTime()) / 86_400_000);
+}
+
+export function plannedSpendNotice(row: PlannedSpend, today: string) {
+  const dueKey = plannedDueKey(row);
+  const confirmed = Boolean(plannedInstanceOn(row, dueKey));
+  const seriesPaid = !plannedRepeats(row) && row.status === "paid";
+  const diff = plannedDayDiff(today, dueKey);
+  const overdue = !seriesPaid && !confirmed && dueKey < today;
+  const soonDays = !overdue && !seriesPaid && !confirmed && diff != null && diff >= 0 && diff <= 3 ? diff : null;
+  return { dueKey, overdue, soonDays };
+}
+
+function sanitizeInstance(raw: unknown): PlannedSpendInstance | null {
+  if (!raw || typeof raw !== "object") return null;
+  const row = raw as Partial<PlannedSpendInstance>;
+  const dateKey = clip(row.dateKey, 16);
+  if (!parseDayKey(dateKey) || (row.status !== "paid" && row.status !== "skipped")) return null;
+  const paid = row.status === "paid";
+  return {
+    dateKey,
+    status: paid ? "paid" : "skipped",
+    paidAmountMinor: paid ? optionalMinor(row.paidAmountMinor) : null,
+    paidAt: paid && typeof row.paidAt === "string" && Number.isFinite(Date.parse(row.paidAt)) ? row.paidAt : paid ? new Date().toISOString() : null,
+    autoDebited: paid ? Boolean(row.autoDebited) : false,
+    receiptId: paid && typeof row.receiptId === "string" && row.receiptId ? clip(row.receiptId, 80) : null,
+  };
+}
 
 export const TODAY_RADAR_LIMIT = 3;
 
@@ -33,8 +106,15 @@ export function sanitizePlannedSpend(raw: unknown, fallbackCurrency: CurrencyCod
   const title = clip(row.title, 80);
   const dateKey = clip(row.dateKey, 16);
   if (!id || !title || !parseDayKey(dateKey)) return null;
-  const paid = row.status === "paid";
+  const repeatInterval = repeatIntervalOf(row.repeatInterval);
+  const repeats = repeatInterval !== "none";
+  const paid = !repeats && row.status === "paid";
   const amountMinor = optionalMinor(row.amountMinor);
+  const autoPay = Boolean(row.autoPay ?? row.autoDebit);
+  const nextDueDate = parseDayKey(clip(row.nextDueDate, 16)) ? clip(row.nextDueDate, 16) : dateKey;
+  const instances = Array.isArray(row.instances)
+    ? row.instances.map(sanitizeInstance).filter((item): item is PlannedSpendInstance => Boolean(item)).slice(0, 48)
+    : [];
   return {
     id,
     title,
@@ -46,10 +126,14 @@ export function sanitizePlannedSpend(raw: unknown, fallbackCurrency: CurrencyCod
     paidAt: paid && typeof row.paidAt === "string" && Number.isFinite(Date.parse(row.paidAt)) ? row.paidAt : paid ? new Date().toISOString() : null,
     createdAt: typeof row.createdAt === "string" && Number.isFinite(Date.parse(row.createdAt)) ? row.createdAt : new Date().toISOString(),
     categoryId: clip(row.categoryId, 40) || undefined,
-    autoDebit: Boolean(row.autoDebit),
+    autoDebit: autoPay,
+    autoPay,
     autoDebited: paid ? Boolean(row.autoDebited) : false,
     needsCheck: !paid && Boolean(row.needsCheck),
     receiptId: paid && typeof row.receiptId === "string" && row.receiptId ? clip(row.receiptId, 80) : null,
+    repeatInterval,
+    nextDueDate: repeats ? nextDueDate : dateKey,
+    instances: repeats ? instances : [],
   };
 }
 
@@ -59,6 +143,22 @@ export function plannedSpendWindowMinor(state: AppState, start: Date, end: Date,
   let plan = 0;
   let fact = 0;
   for (const row of state.plannedSpends ?? []) {
+    if (plannedRepeats(row)) {
+      for (const instance of row.instances ?? []) {
+        const day = parseDayKey(instance.dateKey);
+        if (!day || day.getTime() < from || day.getTime() > to || instance.status !== "paid" || instance.receiptId) continue;
+        const paid = instance.paidAmountMinor ?? plannedAmountMinor(row);
+        if (paid == null) continue;
+        fact += paid;
+      }
+      const due = plannedDueKey(row);
+      const day = parseDayKey(due);
+      if (!day || day.getTime() < from || day.getTime() > to || plannedInstanceOn(row, due)) continue;
+      const amount = plannedAmountMinor(row);
+      if (amount == null) continue;
+      plan += amount;
+      continue;
+    }
     const day = parseDayKey(row.dateKey);
     if (!day || day.getTime() < from || day.getTime() > to) continue;
     if (row.status === "paid") {
@@ -101,6 +201,7 @@ export type TodayRadarSpend = {
   id: string;
   dueKey: string;
   overdue: boolean;
+  soonDays: number | null;
   title: string;
   spend: PlannedSpend;
 };
@@ -133,22 +234,35 @@ export function todayRadar(state: AppState, now = Date.now(), limit = TODAY_RADA
       row,
     }));
   const spends = (state.plannedSpends ?? [])
-    .filter((row) => row.status !== "paid" && row.dateKey <= until)
-    .map((row) => ({
-      kind: "spend" as const,
-      id: row.id,
-      dueKey: row.dateKey,
-      overdue: row.dateKey < today,
-      title: row.title,
-      spend: row,
-    }));
+    .filter((row) => {
+      if (!plannedRepeats(row) && row.status === "paid") return false;
+      const notice = plannedSpendNotice(row, today);
+      return notice.dueKey <= until && !plannedInstanceOn(row, notice.dueKey);
+    })
+    .map((row) => {
+      const notice = plannedSpendNotice(row, today);
+      return {
+        kind: "spend" as const,
+        id: row.id,
+        dueKey: notice.dueKey,
+        overdue: notice.overdue,
+        soonDays: notice.soonDays,
+        title: row.title,
+        spend: row,
+      };
+    });
   const paidAuto = (state.plannedSpends ?? [])
-    .filter((row) => row.status === "paid" && row.autoDebited && row.dateKey <= today)
+    .filter((row) => {
+      if (!plannedRepeats(row)) return row.status === "paid" && row.autoDebited && row.dateKey <= today;
+      return (row.instances ?? []).some((item) => item.status === "paid" && item.autoDebited && item.dateKey <= today);
+    })
+    .filter((row) => !spends.some((item) => item.id === row.id))
     .map((row) => ({
       kind: "spend" as const,
       id: row.id,
-      dueKey: row.dateKey,
+      dueKey: plannedRepeats(row) ? plannedDueKey(row) : row.dateKey,
       overdue: false,
+      soonDays: null,
       title: row.title,
       spend: row,
     }));
@@ -186,13 +300,13 @@ export function matchPlannedSpendForReceipt(state: AppState, receipt: Receipt): 
   const total = receiptMinorIn(receipt, state.settings.currency);
   let best: { spend: PlannedSpend; score: number } | null = null;
   for (const spend of state.plannedSpends ?? []) {
-    if (spend.status === "paid") continue;
+    if (!plannedRepeats(spend) && spend.status === "paid") continue;
     const title = normalizeName(spend.title);
     if (!title) continue;
     let score = 0;
     if (names.some((name) => name.includes(title) || title.includes(name))) score += 4;
     if (store && (store.includes(title) || title.includes(store))) score += 2;
-    if (spend.dateKey <= date) score += 1;
+    if (plannedDueKey(spend) <= date) score += 1;
     const amount = plannedAmountMinor(spend);
     if (amount != null && total > 0) {
       const planned = amount;

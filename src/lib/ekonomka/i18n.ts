@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { extraMessages } from "./i18n-extra";
 import { specMessages } from "./i18n-spec";
 import { billingMessages } from "./i18n-billing";
+import { incomeMessages } from "./i18n-income";
 import { catalogMessages } from "./quick-catalog";
 import { EUROPE_LOCALES } from "./europe";
 import { canonicalCityId, cityNamePatch } from "./city-names";
@@ -131,10 +132,13 @@ const en: Record<string, string> = {
   "home.freeFact": "Spent this period",
   "home.freeCart": "Planned in the cart",
   "home.freeBills": "Upcoming mandatory payments",
+  "home.freeBillsHint": "Unpaid mandatory payments and planned spends of this period.",
+  "home.mandatoryHint": "Recurring mandatory payments only: fact is already paid, plan is still unpaid.",
   "home.freePlanned": "Planned calendar spends",
   "home.freeResult": "Free",
   "home.forecastMark": "Forecast: unpaid amounts are an estimate until you enter the fact.",
-  "home.forecastRemain": "Forecast remainder",
+  "home.forecastRemain": "Predicted remainder",
+  "home.forecastHint": "Free remainder plus the cart; period obligations are already subtracted.",
   "home.budgetTight": "This period is close to the budget.",
   "home.budgetOver": "The plan is over the budget for this period.",
   "home.hintsTitle": "Budget tasks",
@@ -156,12 +160,22 @@ const en: Record<string, string> = {
   "home.stockAlert.one": "{count} item has 20% or less left",
   "home.stockAlert.few": "{count} items have 20% or less left",
   "home.stockAlert.many": "{count} items have 20% or less left",
+  "home.stockAlertHint": "Stock threshold, not expiry or use-by date.",
+  "home.runningLowHint": "By expiry and consumption, not the 20% stock threshold.",
   "home.spendEvent": "Event",
   "home.spendCategory": "Category",
   "home.spendAmount": "Amount",
   "home.spendAmountOptional": "Optional",
   "home.amountUnset": "Amount not set",
-  "home.autoDebit": "Auto-debit",
+  "home.autoDebit": "Auto-payments",
+  "home.repeatOnce": "Once",
+  "home.repeatMonth": "Month",
+  "home.repeatQuarter": "Quarter",
+  "home.repeatYear": "Year",
+  "home.repeatNext": "Next: {date}",
+  "home.repeatNone": "Does not repeat",
+  "home.dueToday": "today",
+  "home.dueInDays": "in {count} d.",
   "home.applySpend": "Apply",
   "home.spendDeleted": "Planned spend deleted",
   "home.scanReceipt": "Scan receipt",
@@ -545,6 +559,9 @@ const en: Record<string, string> = {
   "set.guest": "Guest on this device",
   "set.exportCsv": "Export CSV",
   "set.exportJson": "Export JSON",
+  "set.importJson": "Import JSON backup",
+  "set.importOk": "Backup imported",
+  "set.importBad": "This file is not a valid Ekonomka backup",
   "set.reloadConfirm": "Yes, replace with sample data",
   "set.reload": "Reload sample household",
   "set.reloaded": "Sample household reloaded",
@@ -942,10 +959,13 @@ const uk: Record<string, string> = {
   "home.freeFact": "Витрачено за період",
   "home.freeCart": "Заплановано в кошику",
   "home.freeBills": "Найближчі обов’язкові платежі",
+  "home.freeBillsHint": "Несплачені обов’язкові платежі та заплановані витрати цього періоду.",
+  "home.mandatoryHint": "Лише обов’язкові платежі періоду: факт — уже сплачено, план — ще не сплачено.",
   "home.freePlanned": "Заплановані витрати календаря",
   "home.freeResult": "Вільно",
   "home.forecastMark": "Прогноз: несплачені суми — орієнтир, доки ви не введете факт.",
-  "home.forecastRemain": "Прогнозний залишок",
+  "home.forecastRemain": "Прогнозований залишок",
+  "home.forecastHint": "Вільний залишок плюс кошик; зобов’язання періоду вже відняті.",
   "home.budgetTight": "Цей період близький до бюджету.",
   "home.budgetOver": "План перевищує бюджет цього періоду.",
   "home.hintsTitle": "Задачі бюджету",
@@ -967,17 +987,27 @@ const uk: Record<string, string> = {
   "home.stockAlert.one": "{count} позиція із залишком не більше 20%",
   "home.stockAlert.few": "{count} позиції із залишком не більше 20%",
   "home.stockAlert.many": "{count} позицій із залишком не більше 20%",
+  "home.stockAlertHint": "Поріг залишку на складі, не строк придатності.",
+  "home.runningLowHint": "За строком і витратою, не за порогом 20%.",
   "home.spendEvent": "Подія",
   "home.spendCategory": "Категорія",
   "home.spendAmount": "Сума",
   "home.spendAmountOptional": "Необов’язково",
   "home.amountUnset": "сума не вказана",
-  "home.autoDebit": "Автосписання",
+  "home.autoDebit": "Автоплатежі",
+  "home.repeatOnce": "Разово",
+  "home.repeatMonth": "Місяць",
+  "home.repeatQuarter": "Квартал",
+  "home.repeatYear": "Рік",
+  "home.repeatNext": "Наступний: {date}",
+  "home.repeatNone": "Не повторюється",
+  "home.dueToday": "сьогодні",
+  "home.dueInDays": "через {count} дн.",
   "home.applySpend": "Застосувати",
   "home.spendDeleted": "Планову витрату видалено",
   "home.scanReceipt": "Сканувати чек",
   "home.undoAutoDebit": "Скасувати списання",
-  "home.autoDebitUndone": "Автосписання повернуто в план",
+  "home.autoDebitUndone": "Автоплатіж повернуто в план",
   "home.needsCheck": "Потребує перевірки",
   "home.overdueSpend": "Прострочено",
   "home.receiptMatch": "Схоже на заплановану витрату «{name}» — закрити її цим чеком?",
@@ -1356,6 +1386,9 @@ const uk: Record<string, string> = {
   "set.guest": "Гість на цьому пристрої",
   "set.exportCsv": "Експорт CSV",
   "set.exportJson": "Експорт JSON",
+  "set.importJson": "Імпорт резервної копії JSON",
+  "set.importOk": "Резервну копію імпортовано",
+  "set.importBad": "Цей файл не є коректною копією Ekonomka",
   "set.reloadConfirm": "Так, замінити на зразок",
   "set.reload": "Завантажити зразок домогосподарства",
   "set.reloaded": "Зразок домогосподарства завантажено",
@@ -1656,8 +1689,8 @@ const extraPatch: Record<string, Record<string, string>> = {
   cs: { "common.ad": "Reklama", "home.closes": "Období končí dnes", "home.nothingLow": "Nic nedochází.", "home.noneFinished": "Zatím nic nedošlo.", "cal.carry": "Převést neutracené peníze", "cal.on": "Zap.", "cal.off": "Vyp.", "sheet.typeCode": "Nebo zadejte kód", "sheet.backCart": "Zpět do košíku", "sheet.bankCard": "Bankovní karta", "sheet.receipt": "Dát na účtenku", "barcode.code": "Kód {format}", "barcode.linear": "Čárový kód {format}", "barcode.standin": "Zobrazeno jako QR, protože tento prohlížeč nekreslí {format}. Číslo níže je přesné.", "error.title": "Něco se pokazilo", "error.fallback": "Došlo k neočekávané chybě. Obnovte stránku.", "sync.local": "na tomto zařízení", "sync.saved": "uloženo", "sync.offline": "offline" },
   nl: { "common.ad": "Advertentie", "home.closes": "De periode sluit vandaag", "home.nothingLow": "Er raakt niets op.", "home.noneFinished": "Er is nog niets op.", "cal.carry": "Ongebruikt geld meenemen", "cal.on": "Aan", "cal.off": "Uit", "sheet.typeCode": "Of typ een code", "sheet.backCart": "Terug naar de mand", "sheet.bankCard": "Bankkaart", "sheet.receipt": "Op de bon zetten", "barcode.code": "{format}-code", "barcode.linear": "{format}-streepjescode", "barcode.standin": "Getoond als QR omdat deze browser {format} niet tekent. Het nummer eronder klopt.", "error.title": "Er ging iets mis", "error.fallback": "Er is een onverwachte fout opgetreden. Vernieuw de pagina.", "sync.local": "op dit apparaat", "sync.saved": "opgeslagen", "sync.offline": "offline" } };
 
-const enMerged = { ...en, ...categoryLabels.en, ...specMessages.en, ...billingMessages.en, ...catalogMessages("en"), ...countryNamePatch.en, ...cityNamePatch.en };
-const ukMerged = { ...uk, ...categoryLabels.uk, ...specMessages.uk, ...billingMessages.uk, ...catalogMessages("uk"), ...countryNamePatch.uk, ...cityNamePatch.uk };
+const enMerged = { ...en, ...categoryLabels.en, ...specMessages.en, ...billingMessages.en, ...incomeMessages.en, ...catalogMessages("en"), ...countryNamePatch.en, ...cityNamePatch.en };
+const ukMerged = { ...uk, ...categoryLabels.uk, ...specMessages.uk, ...billingMessages.uk, ...incomeMessages.uk, ...catalogMessages("uk"), ...countryNamePatch.uk, ...cityNamePatch.uk };
 
 export const messages: Record<string, Record<string, string>> = {
   en: enMerged,
@@ -1667,7 +1700,7 @@ export const messages: Record<string, Record<string, string>> = {
   ...Object.fromEntries(
     Object.entries(extraMessages).map(([lang, table]) => [
       lang,
-      { ...table, ...(extraPatch[lang] ?? {}), ...(categoryLabels[lang] ?? {}), ...(specMessages[lang] ?? {}), ...(billingMessages[lang] ?? {}), ...catalogMessages(lang), ...(countryNamePatch[lang] ?? {}), ...(cityNamePatch[lang] ?? {}) },
+      { ...table, ...(extraPatch[lang] ?? {}), ...(categoryLabels[lang] ?? {}), ...(specMessages[lang] ?? {}), ...(billingMessages[lang] ?? {}), ...(incomeMessages[lang] ?? incomeMessages.en), ...catalogMessages(lang), ...(countryNamePatch[lang] ?? {}), ...(cityNamePatch[lang] ?? {}) },
     ]),
   ),
   ...Object.fromEntries(
