@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "@tanstack/react-router";
-import { Check, ListPlus, Mic, ShoppingCart, Trash2 } from "lucide-react";
+import { Check, ListPlus, Mic, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { lineSaved, listItemName, packageStd, plannedCartCents, suggestPrice } from "@/lib/ekonomka/analytics";
 import { inferUnit, parseNamedAmount, retargetMeasure, splitSpokenItems } from "@/lib/ekonomka/amount";
@@ -52,7 +52,6 @@ export function ListView() {
   const pane = useSyncExternalStore(subscribeCartPane, getCartPane, getCartPane);
   const stockOpen = pane === "stock";
   const editorTick = useSyncExternalStore(subscribeCartEditor, getCartEditor, () => 0);
-  const listRef = useRef<HTMLElement>(null);
   const voice = useRef<{ stop: () => void } | null>(null);
   const paying = useRef(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
@@ -60,7 +59,6 @@ export function ListView() {
   const [voiceHint, setVoiceHint] = useState("");
   const [spoken, setSpoken] = useState("");
   const [drafts, setDrafts] = useState<VoiceLine[]>([]);
-  const [mineLit, setMineLit] = useState(false);
   const [dups, setDups] = useState<DupOffer[]>([]);
 
   useEffect(() => {
@@ -123,13 +121,14 @@ export function ListView() {
       catalogId: hit?.id,
       productId: hit?.productId,
       customName: name,
+      unit: nextUnit,
     };
     return {
       key,
       name,
       quantity: safeQty,
       unit: nextUnit,
-      duplicate: Boolean(matchPlannedItem(state.list, probe)),
+      duplicate: Boolean(matchPlannedItem(state.list, probe, state)),
       catalogId: hit?.id,
       productId: hit?.productId,
       categoryId: catalogCategory(categoryForNamedLine({ catalogId: hit?.id, productId: hit?.productId, categoryId: hit?.categoryId, customName: name }, undefined, name) || guessSpend(name)),
@@ -169,17 +168,6 @@ export function ListView() {
     if (typeof window !== "undefined" && window.isSecureContext === false) setVoiceHint(t("voice.insecure"));
   }
 
-  function focusMine() {
-    setCartPane("list");
-    closeVoice();
-    setMineLit(true);
-    window.setTimeout(() => {
-      listRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-      listRef.current?.focus({ preventScroll: true });
-    }, 20);
-    window.setTimeout(() => setMineLit(false), 1400);
-  }
-
   function toggleVoice() {
     if (voice.current) {
       stopVoice();
@@ -216,7 +204,7 @@ export function ListView() {
     const fresh: VoiceLine[] = [];
     const pending: DupOffer[] = [];
     for (const row of drafts) {
-      const match = matchPlannedItem(state.list, { catalogId: row.catalogId, productId: row.productId, customName: row.name });
+      const match = matchPlannedItem(state.list, { catalogId: row.catalogId, productId: row.productId, customName: row.name, unit: row.unit }, state);
       if (match) pending.push({ ...row, duplicate: true, lineId: match.id });
       else fresh.push(row);
     }
@@ -262,7 +250,7 @@ export function ListView() {
     const offer = dups[0];
     if (!offer) return;
     const line = state.list.find((item) => item.id === offer.lineId)
-      ?? matchPlannedItem(state.list, { catalogId: offer.catalogId, productId: offer.productId, customName: offer.name });
+      ?? matchPlannedItem(state.list, { catalogId: offer.catalogId, productId: offer.productId, customName: offer.name, unit: offer.unit }, state);
     if (!line) {
       dropDup();
       return;
@@ -377,32 +365,17 @@ export function ListView() {
             <BrandMark />
             <h1 className="min-w-0 font-display text-3xl leading-none">{t("nav.cart")}</h1>
           </div>
-          <div className="grid grid-cols-[repeat(2,minmax(0,1fr))] items-stretch gap-2">
-            <button
-              type="button"
-              aria-pressed={voiceOpen}
-              className={`${CART_TAB} ${voiceOpen ? "bg-primary text-paper" : "bg-primary-soft text-ink"}`}
-              onClick={openVoice}
-            >
-              <ListPlus className="size-5 shrink-0" aria-hidden />
-              <span className="min-w-0 whitespace-normal">{t("list.assemble")}</span>
-            </button>
-            <button
-              type="button"
-              aria-pressed={!voiceOpen}
-              className={`${CART_TAB} ${voiceOpen ? "bg-primary-soft text-ink" : "bg-primary text-paper"}`}
-              onClick={focusMine}
-            >
-              <ShoppingCart className="size-5 shrink-0" aria-hidden />
-              <span className="min-w-0 whitespace-normal">{t("list.myCart")}</span>
-            </button>
-          </div>
-
-          <section
-            ref={listRef}
-            tabIndex={-1}
-            className={`grid min-w-0 gap-3 rounded-card outline-none ${mineLit ? "ring-2 ring-primary ring-offset-2 ring-offset-paper" : ""}`}
+          <button
+            type="button"
+            aria-pressed={voiceOpen}
+            className={`${CART_TAB} ${voiceOpen ? "bg-primary text-paper" : "bg-primary-soft text-ink"}`}
+            onClick={openVoice}
           >
+            <ListPlus className="size-5 shrink-0" aria-hidden />
+            <span className="min-w-0 whitespace-normal">{t("list.assemble")}</span>
+          </button>
+
+          <section className="grid min-w-0 gap-3 rounded-card outline-none">
             <div className="rounded-card bg-card px-4 py-3 shadow-card">
               <p className="text-sm font-bold text-muted">{t("list.estimate")}</p>
               <p className="font-display text-3xl leading-tight tabular-nums">{estimate}</p>
@@ -459,6 +432,8 @@ export function ListView() {
                             {deal ? <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-bold text-paper">{t("list.dealMark")}</span> : null}
                           </div>
                           {pack ? <p className="mt-0.5 text-xs font-bold break-words text-muted">{pack}</p> : null}
+                          {item.held ? <p className="mt-0.5 text-xs font-bold break-words text-muted">{t("list.held")}</p> : null}
+                          {item.leaveOut ? <p className="mt-0.5 text-xs font-bold break-words text-muted">{t("list.leavePay")}</p> : null}
                         </div>
                         {lineAmount != null ? (
                           <span className="shrink-0 text-right">
@@ -505,6 +480,24 @@ export function ListView() {
                           onClick={() => update((current) => removeListItem(current, item.id))}
                         >
                           <Trash2 className="size-4" />
+                        </button>
+                      </div>
+                      <div className="flex min-w-0 flex-wrap gap-1">
+                        <button
+                          type="button"
+                          aria-pressed={item.held === true}
+                          className={`min-h-11 min-w-0 flex-1 rounded-full border px-2 text-xs leading-tight font-bold ${item.held ? "border-primary bg-primary-soft text-ink" : "border-line bg-paper text-ink"}`}
+                          onClick={() => update((current) => updateListItem(current, item.id, { held: !item.held }))}
+                        >
+                          {item.held ? t("list.resume") : t("list.hold")}
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={item.leaveOut === true}
+                          className={`min-h-11 min-w-0 flex-1 rounded-full border px-2 text-xs leading-tight font-bold ${item.leaveOut ? "border-primary bg-primary-soft text-ink" : "border-line bg-paper text-ink"}`}
+                          onClick={() => update((current) => updateListItem(current, item.id, { leaveOut: !item.leaveOut }))}
+                        >
+                          {item.leaveOut ? t("list.taking") : t("list.leavePay")}
                         </button>
                       </div>
                     </li>

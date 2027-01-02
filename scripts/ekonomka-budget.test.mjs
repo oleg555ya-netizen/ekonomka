@@ -26,6 +26,8 @@ const money = await import("../src/lib/ekonomka/money.ts");
 const planned = await import("../src/lib/ekonomka/planned.ts");
 const upgrade = await import("../src/lib/ekonomka/upgrade.ts");
 const i18n = await import("../src/lib/ekonomka/i18n.ts");
+const cart = await import("../src/lib/ekonomka/cart.ts");
+const backup = await import("../src/lib/ekonomka/backup.ts");
 
 function freeMinor(state) {
   return money.toMinor(analytics.budgetSnapshot(state, Date.now()).available, state.settings.currency);
@@ -259,4 +261,58 @@ test("an unpriced cart line stays out of the plan until a minor-unit price is en
   assert.equal(cartSource.includes("payUnset"), false);
   assert.equal(homeSource.includes("home.hintNoPrice"), false);
   assert.match(cartSource, /packageStd/);
+});
+
+test("held and leaveOut stay on the cart line and drop out of the planned total", () => {
+  let state = blank();
+  state = { ...state, settings: { ...state.settings, monthlyBudget: 1000, currency: "EUR" } };
+  state = mutate.addToCart(state, { customName: "Хлеб", quantity: 2, paidMinor: 250, reason: "manual", unit: "pcs" });
+  const before = analytics.budgetSnapshot(state, Date.now());
+  assert.equal(money.toMinor(before.cart, "EUR"), 500);
+  const line = state.list[0];
+  state = mutate.updateListItem(state, line.id, { held: true });
+  const held = analytics.budgetSnapshot(state, Date.now());
+  assert.equal(state.list[0].held, true);
+  assert.equal(money.toMinor(held.cart, "EUR"), 0);
+  assert.equal(money.toMinor(held.available, "EUR"), money.toMinor(before.available, "EUR") + 500);
+  assert.equal(money.toMinor(held.forecastRemain, "EUR"), money.toMinor(before.forecastRemain, "EUR"));
+  state = mutate.updateListItem(state, line.id, { held: false, leaveOut: true, checked: true });
+  const left = analytics.budgetSnapshot(state, Date.now());
+  assert.equal(state.list[0].leaveOut, true);
+  assert.equal(money.toMinor(left.cart, "EUR"), 0);
+  const paid = mutate.payCheckedCart(state);
+  assert.equal(paid.receipts.length, 0);
+  assert.equal(paid.list.length, 1);
+  const cartSource = readFileSync(new URL("../src/components/ekonomka/list-view.tsx", import.meta.url), "utf8");
+  assert.equal(cartSource.includes("list.myCart"), false);
+  assert.match(cartSource, /list\.hold/);
+  assert.match(cartSource, /list\.leavePay/);
+  assert.match(cartSource, /matchPlannedItem\(state\.list/);
+});
+
+test("voice cart matching uses the same planned line as addToCart", () => {
+  let state = blank();
+  state = mutate.addToCart(state, { customName: "Хлеб", quantity: 1, paidMinor: 250, reason: "manual", unit: "pcs" });
+  const probe = { customName: "хлеб", unit: "pcs" };
+  const match = mutate.matchPlannedItem(state.list, probe, state);
+  assert.equal(Boolean(match), true);
+  assert.equal(cart.isInCart(state, probe, true, true), true);
+  const merged = mutate.addToCart(state, { customName: "Хлеб", quantity: 1, paidMinor: 250, reason: "manual", unit: "pcs" });
+  assert.equal(merged.list.length, 1);
+  assert.equal(merged.list[0].quantity, 2);
+});
+
+test("ekonomka.json import keeps a valid backup and rejects a broken file", () => {
+  let state = blank();
+  state = mutate.addToCart(state, { customName: "Хлеб", quantity: 1, priceUnset: true, reason: "manual", unit: "pcs" });
+  const raw = JSON.stringify({ ...state, deals: [] });
+  const loaded = backup.parseImportedBackup(raw);
+  assert.equal(loaded?.list[0]?.customName, "Хлеб");
+  assert.equal(loaded?.list[0]?.priceUnset, true);
+  assert.equal(backup.parseImportedBackup("{"), null);
+  assert.equal(backup.parseImportedBackup(JSON.stringify({ version: 2, products: [] })), null);
+  assert.equal(backup.parseImportedBackup(JSON.stringify({ hello: true })), null);
+  const settingsSource = readFileSync(new URL("../src/components/ekonomka/settings-view.tsx", import.meta.url), "utf8");
+  assert.match(settingsSource, /parseImportedBackup/);
+  assert.match(settingsSource, /set\.importJson/);
 });

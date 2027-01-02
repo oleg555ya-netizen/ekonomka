@@ -571,14 +571,15 @@ function plannedUnit(item: ListItem, product?: Product, quickUnit?: Unit): Unit 
 
 export function matchPlannedItem(
   list: ListItem[],
-  input: { catalogId?: string; productId?: string; customName?: string },
+  input: { catalogId?: string; productId?: string; customName?: string; unit?: string; storeId?: string; storeName?: string },
+  state?: Pick<AppState, "products" | "stores">,
 ) {
-  const key = input.customName?.trim().toLowerCase();
-  const hits = list.filter((item) =>
-    (input.catalogId && item.catalogId === input.catalogId)
-    || (input.productId && item.productId === input.productId)
-    || (key && item.customName?.trim().toLowerCase() === key),
-  );
+  const probe = {
+    products: state?.products ?? [],
+    stores: state?.stores ?? [],
+    list,
+  } as AppState;
+  const hits = cartItemsMatching(probe, input, true, true);
   return hits.find((item) => !item.separate) ?? hits[0];
 }
 

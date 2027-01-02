@@ -11,6 +11,7 @@ import { ensureHouseholdPlan, joinHouseholdPlan } from "@/lib/ekonomka/household
 import { acceptPrivacy, rememberPlace, setConsents, setHouseholdName, setLanguage, setNotify, togglePreferred, toggleSpendVisible } from "@/lib/ekonomka/mutate";
 import { categoryIconName, categoryName } from "@/lib/ekonomka/categories";
 import { CORE_SPEND, MORE_SPEND } from "@/lib/ekonomka/types";
+import { parseImportedBackup } from "@/lib/ekonomka/backup";
 import { buildSeed } from "@/lib/ekonomka/seed";
 import { proTestSwitcherEnabled, resolveAccess, setTestTier } from "@/lib/ekonomka/upgrade";
 import { getLanguage, useT } from "@/lib/ekonomka/i18n";
@@ -36,6 +37,7 @@ export function SettingsView() {
   const [languageOpen, setLanguageOpen] = useState(false);
   const [moreCats, setMoreCats] = useState(false);
   const languageRoot = useRef<HTMLDivElement>(null);
+  const importRoot = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!languageOpen) return;
     function onPointer(event: PointerEvent) {
@@ -70,6 +72,23 @@ export function SettingsView() {
   function exportJson() {
     const payload = { ...state, deals: activeDeals(state, Date.now()) };
     download("ekonomka.json", JSON.stringify(payload, null, 2), "application/json");
+  }
+
+  async function importJson(file: File | undefined) {
+    if (!file) return;
+    try {
+      const next = parseImportedBackup(await file.text());
+      if (!next) {
+        toast(t("set.importBad"));
+        return;
+      }
+      replace(next);
+      toast(t("set.importOk"));
+    } catch {
+      toast(t("set.importBad"));
+    } finally {
+      if (importRoot.current) importRoot.current.value = "";
+    }
   }
 
   function exportCsv() {
@@ -318,6 +337,19 @@ export function SettingsView() {
         </button>
         <button type="button" className={btnSecondary} onClick={exportJson}>
           {t("set.exportJson")}
+        </button>
+        <input
+          ref={importRoot}
+          type="file"
+          accept="application/json,.json"
+          className="sr-only"
+          aria-label={t("set.importJson")}
+          onChange={(event) => {
+            void importJson(event.target.files?.[0]);
+          }}
+        />
+        <button type="button" className={btnSecondary} onClick={() => importRoot.current?.click()}>
+          {t("set.importJson")}
         </button>
         {confirm === "reset" ? (
           <button
