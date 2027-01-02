@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { CURRENCIES, LANGUAGES, REGIONS, defaultBudget, placeFor, regionById, storesFor } from "@/lib/ekonomka/catalog";
 import { useCart } from "@/lib/ekonomka/context";
 import { requestDeviceLocation, resolveLocality } from "@/lib/ekonomka/geo";
-import { acceptPrivacy, addStore, applySetup, rememberPlace, setConsents } from "@/lib/ekonomka/mutate";
+import { acceptPrivacy, addStore, applySetup, rememberPlace } from "@/lib/ekonomka/mutate";
 import { buildSeed } from "@/lib/ekonomka/seed";
 import type { CurrencyCode, RegionCode, StoreCategory, Tone } from "@/lib/ekonomka/types";
 import { setActiveLanguage, useT } from "@/lib/ekonomka/i18n";
@@ -134,7 +134,15 @@ export function Onboarding() {
 
   function withGeoChoice(next: ReturnType<typeof buildSeed>, geoChoice: "granted" | "denied" | "skipped") {
     if (geoChoice === "skipped") return next;
-    return setConsents(next, { geo: geoChoice === "granted", cookies: next.settings.consentCookies, data: next.settings.consentData });
+    return {
+      ...next,
+      settings: {
+        ...next.settings,
+        consentGeo: geoChoice === "granted",
+        consentGeoAt: new Date().toISOString(),
+        consents: { ...next.settings.consents, location: geoChoice === "granted", updatedAt: null, source: null },
+      },
+    };
   }
 
   return (

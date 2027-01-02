@@ -1,3 +1,4 @@
+import { applyConsentChoice, readConsentRecord, type ConsentRecord } from "./consents";
 import type { AppState } from "./types";
 import { upgradeState } from "./upgrade";
 
@@ -21,4 +22,28 @@ export function parseImportedBackup(raw: string): AppState | null {
   } catch {
     return null;
   }
+}
+
+export function importedConsentRecord(raw: string): ConsentRecord | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  try {
+    const value = JSON.parse(raw) as unknown;
+    if (!isRecord(value)) return null;
+    const settings = isRecord(value.settings) ? value.settings : null;
+    return readConsentRecord(settings?.consents) ?? readConsentRecord(settings);
+  } catch {
+    return null;
+  }
+}
+
+/** Keep the household already on this device. Imported consents stay unused until the person confirms them. */
+export function keepLocalConsents(imported: AppState, current: AppState): AppState {
+  return { ...imported, settings: { ...imported.settings, consents: current.settings.consents, consentGeo: current.settings.consentGeo, consentGeoAt: current.settings.consentGeoAt, consentCookies: current.settings.consentCookies, consentCookiesAt: current.settings.consentCookiesAt, consentData: current.settings.consentData, consentDataAt: current.settings.consentDataAt, privacyConsentAccepted: current.settings.privacyConsentAccepted, privacyConsentVersion: current.settings.privacyConsentVersion, privacyConsentTimestamp: current.settings.privacyConsentTimestamp } };
+}
+
+export function applyImportedConsents(imported: AppState, record: ConsentRecord, at = new Date().toISOString()): AppState {
+  return {
+    ...imported,
+    settings: applyConsentChoice(imported.settings, { geo: record.location, cookies: record.storageAndCookies, data: record.dataProcessing }, "import", record.updatedAt || at),
+  };
 }

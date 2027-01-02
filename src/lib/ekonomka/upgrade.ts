@@ -2,6 +2,7 @@ import { CATEGORY_SEEDS, alignedPlace } from "./catalog";
 import { levToEuro, periodContaining } from "./money";
 import { sanitizePlannedSpends } from "./planned";
 import { sanitizeRecurringState } from "./recurring";
+import { migrateConsents } from "./consents";
 import { SPEND_IDS, type AppState, type Category, type CurrencyCode, type CustomCategory, type LastFix, type Settings, type SpendId } from "./types";
 
 export const DEFAULT_RADIUS_METERS = 10_000;
@@ -187,6 +188,7 @@ export function upgradeState(input: AppState): AppState {
     placeName = aligned.city || placeName;
   }
   const recurring = sanitizeRecurringState({ ...cleaned, settings: { ...cleaned.settings, currency: cleaned.settings.currency } });
+  const consents = migrateConsents(settings);
   return {
     ...cleaned,
     ledger: Array.isArray(input.ledger) ? input.ledger : [],
@@ -219,12 +221,13 @@ export function upgradeState(input: AppState): AppState {
       privacyConsentAccepted: Boolean(settings.privacyConsentAccepted),
       privacyConsentVersion: settings.privacyConsentVersion || "",
       privacyConsentTimestamp: settings.privacyConsentTimestamp || null,
-      consentGeo: typeof settings.consentGeo === "boolean" ? settings.consentGeo : Boolean(settings.privacyConsentAccepted),
+      consentGeo: consents.location,
       consentGeoAt: settings.consentGeoAt || null,
-      consentCookies: typeof settings.consentCookies === "boolean" ? settings.consentCookies : Boolean(settings.privacyConsentAccepted),
+      consentCookies: consents.storageAndCookies,
       consentCookiesAt: settings.consentCookiesAt || null,
-      consentData: typeof settings.consentData === "boolean" ? settings.consentData : Boolean(settings.privacyConsentAccepted),
+      consentData: consents.dataProcessing,
       consentDataAt: settings.consentDataAt || null,
+      consents,
       subscriptionInterval: settings.subscriptionInterval === "year" || settings.subscriptionInterval === "month" ? settings.subscriptionInterval : null,
       subscriptionPeriodEnd: settings.subscriptionPeriodEnd || null,
       subscriptionStatus: settings.subscriptionStatus || "none",

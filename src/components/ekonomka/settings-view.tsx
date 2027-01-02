@@ -11,7 +11,8 @@ import { ensureHouseholdPlan, joinHouseholdPlan } from "@/lib/ekonomka/household
 import { acceptPrivacy, rememberPlace, setConsents, setHouseholdName, setLanguage, setNotify, togglePreferred, toggleSpendVisible } from "@/lib/ekonomka/mutate";
 import { categoryIconName, categoryName } from "@/lib/ekonomka/categories";
 import { CORE_SPEND, MORE_SPEND } from "@/lib/ekonomka/types";
-import { parseImportedBackup } from "@/lib/ekonomka/backup";
+import { applyImportedConsents, importedConsentRecord, keepLocalConsents, parseImportedBackup } from "@/lib/ekonomka/backup";
+import { consentChoiceOf } from "@/lib/ekonomka/consents";
 import { buildSeed } from "@/lib/ekonomka/seed";
 import { proTestSwitcherEnabled, resolveAccess, setTestTier } from "@/lib/ekonomka/upgrade";
 import { getLanguage, useT } from "@/lib/ekonomka/i18n";
@@ -77,12 +78,20 @@ export function SettingsView() {
   async function importJson(file: File | undefined) {
     if (!file) return;
     try {
-      const next = parseImportedBackup(await file.text());
+      const text = await file.text();
+      const next = parseImportedBackup(text);
       if (!next) {
         toast(t("set.importBad"));
         return;
       }
-      replace(next);
+      const incoming = importedConsentRecord(text);
+      const local = state.settings.consents;
+      const differs = Boolean(
+        incoming
+        && (incoming.location !== local.location || incoming.storageAndCookies !== local.storageAndCookies || incoming.dataProcessing !== local.dataProcessing),
+      );
+      const applyFile = differs && window.confirm(t("consent.importAsk"));
+      replace(applyFile && incoming ? applyImportedConsents(next, incoming) : keepLocalConsents(next, state));
       toast(t("set.importOk"));
     } catch {
       toast(t("set.importBad"));
@@ -263,24 +272,41 @@ export function SettingsView() {
         <button type="button" className={btnSecondary} onClick={() => setConsentOpen(true)}>
           {t("consent.review")}
         </button>
-        <p className="text-sm text-muted">
-          {t("consent.geo")}: {state.settings.consentGeo ? t("cal.on") : t("cal.off")}
-        </p>
-        <p className="text-sm text-muted">
-          {t("consent.cookies")}: {state.settings.consentCookies ? t("cal.on") : t("cal.off")}
-        </p>
-        <p className="text-sm text-muted">
-          {t("consent.data")}: {state.settings.consentData ? t("cal.on") : t("cal.off")}
-        </p>
+        {([
+          ["geo", "consent.geo"] as const,
+          ["cookies", "consent.cookies"] as const,
+          ["data", "consent.data"] as const,
+        ]).map(([key, label]) => {
+          const choice = consentChoiceOf(state.settings);
+          const on = choice[key];
+          return (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={on}
+              className={on ? btnPrimary : btnSecondary}
+              onClick={() => {
+                const next = { ...choice, [key]: !on };
+                update((current) => setConsents(current, next, new Date().toISOString(), "settings"));
+                if (key === "cookies" && on) toast(t("consent.storageWarn"));
+                else toast(t("consent.saved"));
+              }}
+            >
+              {t(label)}: {on ? t("cal.on") : t("cal.off")}
+            </button>
+          );
+        })}
+        {!state.settings.consents.storageAndCookies ? <p className="text-sm font-bold break-words text-ink">{t("consent.storageWarn")}</p> : null}
       </section>
       <ConsentModal
         open={consentOpen}
         initial={{ geo: state.settings.consentGeo, cookies: state.settings.consentCookies, data: state.settings.consentData }}
         onClose={() => setConsentOpen(false)}
         onSave={(choice) => {
-          update((current) => setConsents(current, choice));
+          update((current) => setConsents(current, choice, new Date().toISOString(), "settings"));
           setConsentOpen(false);
           toast(t("consent.saved"));
+          if (!choice.cookies) toast(t("consent.storageWarn"));
           if (!choice.geo) return;
           void requestDeviceLocation().then(async (result) => {
             if (result.ok) {

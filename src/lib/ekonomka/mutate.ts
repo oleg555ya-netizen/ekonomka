@@ -37,6 +37,7 @@ import { lineSaved } from "./analytics";
 import { catalogCanonicalName, categoryForLine, categoryForNamedLine, isPlaceholderName, matchQuickName, quickByProductId, quickItem } from "./quick-catalog";
 import { cartItemsMatching, isInCart, type CartRef } from "./cart";
 import { asStockUnit, measureOfUnit } from "./stock-unit";
+import { applyConsentChoice, type ConsentChoice, type ConsentSource } from "./consents";
 
 export function convertCurrency(state: AppState, next: CurrencyCode, chosen = false): AppState {
   const from = state.settings.currency;
@@ -507,22 +508,15 @@ export function acceptPrivacy(state: AppState, at = new Date().toISOString()): A
   };
 }
 
-export type ConsentChoice = { geo: boolean; cookies: boolean; data: boolean };
+export type { ConsentChoice } from "./consents";
 
-export function setConsents(state: AppState, choice: ConsentChoice, at = new Date().toISOString()): AppState {
+export function setConsents(state: AppState, choice: ConsentChoice, at = new Date().toISOString(), source: ConsentSource = "settings"): AppState {
   return {
     ...state,
     settings: {
-      ...state.settings,
-      privacyConsentAccepted: true,
+      ...applyConsentChoice(state.settings, choice, source, at),
       privacyConsentVersion: PRIVACY_VERSION,
       privacyConsentTimestamp: state.settings.privacyConsentTimestamp || at,
-      consentGeo: choice.geo,
-      consentGeoAt: at,
-      consentCookies: choice.cookies,
-      consentCookiesAt: choice.cookies ? state.settings.consentCookiesAt || at : null,
-      consentData: choice.data,
-      consentDataAt: choice.data ? state.settings.consentDataAt || at : null,
     },
   };
 }

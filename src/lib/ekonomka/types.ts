@@ -183,6 +183,14 @@ export type Settings = {
   consentCookiesAt: string | null;
   consentData: boolean;
   consentDataAt: string | null;
+  consents: {
+    version: 1;
+    location: boolean;
+    storageAndCookies: boolean;
+    dataProcessing: boolean;
+    updatedAt: string | null;
+    source: "onboarding" | "settings" | "import" | null;
+  };
   subscriptionInterval: "month" | "year" | null;
   subscriptionPeriodEnd: string | null;
   subscriptionStatus: "none" | "active" | "trialing" | "canceled" | "past_due";
